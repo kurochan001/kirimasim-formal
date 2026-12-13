@@ -1,6 +1,6 @@
 # kirimasim-formal 開発引き継ぎ
 
-2026年12月13日。実装の基準は `97fcdeb`、フォーク元は [InFormal `8517a5b`](https://github.com/mayurkubavat/informal/tree/8517a5b2880bf1d5f7178f718ac1c09f40b1144a) です。
+2026年12月14日。独自 CLI の初版は `97fcdeb`、取り込みを検証した上流は [InFormal v0.2.1](https://github.com/mayurkubavat/informal/tree/19f6f14964f59770525bde916267311a22d0597f) です。最新の取り込み位置は [開発・上流同期の手順](kirima/DEVELOPMENT.ja.md) で確認します。
 
 **最初に確認すること**　このフォークの担当は、有界モデル検査（BMC）を外部から安定して実行し、判定と根拠を残すことです。まず [日本語の使い方](kirima/README.ja.md) を開き、下記の試験を再現してください。次の開発候補は、仮定が矛盾する最初の時点を正確に記録することです。
 
@@ -13,6 +13,12 @@
 ```
 
 [リポジトリの検査](scripts/hygiene.sh) では `CLAUDE.md` と `CLAUDE.local.md` は追跡対象外です。共有する知識はこのファイルに集約します。
+
+### Claude Code で変更する際のルール
+
+1. 先に `git status -sb` と `git remote -v` を確認します。作業中の変更を残し、独自機能は `feature/*`、独自修正は `fix/*` に分けます。PR の既定の宛先は `kurochan001/kirimasim-formal:main` です。
+2. 誤判定や回帰は小さな再現試験から始めます。上流固有の問題は最新の素の InFormal でも切り分けます。上流へ提出する変更は `upstream/main` から分岐し、独自 CLI を混ぜません。上流への投稿と CLA 同意は通常のフォーク作業に含めません。
+3. 下記の試験と `git diff --check` を実行します。検証したコミット、コマンド、結果、未実施の項目を PR に残します。更新の自動マージや共有ブランチの履歴の書き換えはしません。
 
 ## コードの入口
 
@@ -30,15 +36,14 @@
 ```bash
 set -eu
 test -f "$INFORMAL_CADICAL_DIR/build/libcadical.a"
-cargo build --locked --release -p informal-cli
-cargo test --locked --release -p informal-cli --bin kirimasim-formal
-python3 kirima/smoke.py
+python3 -m unittest discover -s kirima -p 'test_*.py' -v
+bash kirima/check.sh
 tmp=$(mktemp -d target/handoff.XXXXXX)
 target/release/kirimasim-formal reg1 4 kirima/reg1.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-基準結果は Rust 4件、CLI 8件が成功し、最小例は終了値0、`BOUNDED_SAFE`、`cp_one` が `COVERED` です。2つの実行ファイルは同じディレクトリに置きます。初期評価は Linux x86-64、svlang v0.9.0、CaDiCaL rel-3.0.1、Bitwuzla 無効です。
+フォークの基準は Rust 4件、CLI 8件、[サンプル境界・台帳](kirima/boundaries.py) 6件、同期処理 8件です。上流 BMC の反例再検証と仮定検査も実行します。最小例は終了値0、`BOUNDED_SAFE`、`cp_one` が `COVERED` です。2つの実行ファイルは同じディレクトリに置きます。初期評価は Linux x86-64、svlang v0.9.0、CaDiCaL rel-3.0.1、Bitwuzla 無効です。
 
 ## 判断を誤りやすい箇所
 
@@ -50,7 +55,9 @@ cat "$tmp/run/report.json"
 ## 次の変更候補と完了条件
 
 1. **仮定の境界を区別する。** 初期値0から増えるカウンターで、常に偽の仮定と、初回だけ真の仮定を別々に試します。`check_assumptions` の値は両方とも0になり得ます。初回の充足性を独立に確認するまでは `assumption_depth_raw` を残し、最初の矛盾時点を推測しません。
-2. **境界試験を追加する。** 時点0だけ合法な場合には、時点0で発生した反例を残し、全体を `INCONSISTENT` とします。初期矛盾では反例を生成しません。時点1での違反と時点3での経路消失が共存する例でも両方の情報を保持します。
+2. **追加済みの境界試験を維持する。** 時点0だけ合法な場合には、時点0で発生した反例を残し、全体を `INCONSISTENT` とします。初期矛盾では反例を生成しません。時点1での違反と時点3での経路消失が共存する例でも両方の情報を保持します。
 3. **多ビット化に備える。** まず小さな同期 FIFO の占有数で、深さの境界、満杯時の書込み、ラベル、ベクターのビット順を検査します。階層 ID の扱いを拡張する際は同名ラベルを混同しない試験を加えます。
+
+上流 v0.2.1 の既知の検査結果として、`scripts/hygiene.sh` は上流単体でも `crates/informal-mcp/src/api/` の `prove.rs`（855行）と `apps.rs`（1018行）が850行を超えます。同期時は基準を緩めず、上流での解消と新しい指摘の有無を確認します。
 
 公開フォークです。再現例は公開可能な最小設計を使い、実案件の入力、生成波形、環境固有のパスをコミットから除外します。上流更新では [LICENSE](LICENSE) と [NOTICE](NOTICE) を保持します。上流への貢献手順は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。

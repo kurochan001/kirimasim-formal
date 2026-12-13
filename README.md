@@ -2,7 +2,7 @@
 
 This fork adds a bounded SystemVerilog batch command for the kirimasim series. It produces per-property results, distinguishes failed checks from incomplete runs, and leaves the upstream solver implementation intact.
 
-[Build and usage in Japanese](kirima/README.ja.md) · [Example](kirima/reg1.sv) · [Upstream base](https://github.com/mayurkubavat/informal/tree/8517a5b2880bf1d5f7178f718ac1c09f40b1144a)
+[Build and usage in Japanese](kirima/README.ja.md) · [Example](kirima/reg1.sv) · [Fork development guide (Japanese)](kirima/DEVELOPMENT.ja.md) · [Original fork point](https://github.com/mayurkubavat/informal/tree/8517a5b2880bf1d5f7178f718ac1c09f40b1144a)
 
 This README was modified for the fork. The original upstream documentation follows.
 

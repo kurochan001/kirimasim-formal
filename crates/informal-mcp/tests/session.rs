@@ -2203,3 +2203,197 @@ endmodule
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mcp_apps_reject_tcl_brace_injection() {
+    let payload = "}; assume -name pwn {1'b0}; #";
+
+    // 1. In Mode::Auto, every Formal App tool must reject brace-injection payloads
+    //    and never inject an `assume` named `pwn`.
+    let Some(auto_api) = api(Mode::Auto, "apps-inject-auto") else {
+        return;
+    };
+    call(
+        &auto_api,
+        "session_open",
+        json!({"script": "tests/fpv/counter/counter.jg.tcl"}),
+    );
+
+    let cases: &[(&str, Value)] = &[
+        (
+            "check_cov",
+            json!({"action": "init", "models": [format!("coi{payload}")]}),
+        ),
+        (
+            "check_cov",
+            json!({"action": "measure", "models": [format!("coi{payload}")]}),
+        ),
+        (
+            "check_conn",
+            json!({"action": "load", "file": format!("conn{payload}.csv")}),
+        ),
+        (
+            "check_xprop",
+            json!({"action": "init", "targets": [format!("outputs{payload}")]}),
+        ),
+        (
+            "check_xprop",
+            json!({"action": "init", "x_sources": [format!("en{payload}")]}),
+        ),
+        (
+            "check_xprop",
+            json!({"action": "init", "to": [format!("q{payload}")]}),
+        ),
+        (
+            "check_spv",
+            json!({"action": "create", "name": format!("r{payload}"), "from": ["en"], "to": ["q"]}),
+        ),
+        (
+            "check_spv",
+            json!({"action": "create", "from": [format!("en{payload}")], "to": ["q"]}),
+        ),
+        (
+            "check_spv",
+            json!({"action": "create", "from": ["en"], "to": ["q"], "cond": format!("en{payload}")}),
+        ),
+        (
+            "check_csr",
+            json!({"action": "load", "file": "tests/fpv/counter/counter.sv", "prefix": format!("u{payload}")}),
+        ),
+        (
+            "check_csr",
+            json!({"action": "load", "file": "tests/fpv/counter/counter.sv", "we": format!("en{payload}")}),
+        ),
+        (
+            "check_protocol",
+            json!({"action": "create", "protocol": format!("apb{payload}")}),
+        ),
+        (
+            "check_protocol",
+            json!({"action": "create", "protocol": "apb", "name": format!("vip{payload}")}),
+        ),
+        (
+            "check_protocol",
+            json!({"action": "create", "protocol": "apb", "prefix": format!("bus_{payload}")}),
+        ),
+    ];
+
+    for (tool, args) in cases {
+        let err = auto_api
+            .call(tool, args)
+            .expect_err(&format!("{tool} must reject injection payload: {args}"));
+        assert!(
+            matches!(err.code, "arguments" | "rejected" | "path"),
+            "unexpected error code for {tool}: {err:?}"
+        );
+    }
+
+    let props = call(&auto_api, "property_list", json!({}));
+    assert!(
+        !props["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"].as_str().unwrap_or("").contains("pwn")),
+        "injection created unexpected `pwn` property: {props}"
+    );
+
+    // 2. In Mode::Propose, state-mutating Formal App calls must NOT mutate the session directly;
+    //    they must wait as pending proposals, and injection payloads are still rejected upfront.
+    let Some(prop_api) = api(Mode::Propose, "apps-inject-propose") else {
+        return;
+    };
+    call(
+        &prop_api,
+        "session_open",
+        json!({"script": "tests/fpv/counter/counter.jg.tcl"}),
+    );
+
+    // Injection payload is still rejected in Mode::Propose (never even queued as a proposal).
+    assert!(prop_api
+        .call(
+            "check_spv",
+            &json!({"action": "create", "name": format!("r{payload}"), "from": ["en"], "to": ["q"]}),
+        )
+        .is_err());
+
+    // Valid mutating app calls in Mode::Propose become pending proposals without mutating state.
+    let p_cov = call(
+        &prop_api,
+        "check_cov",
+        json!({"action": "init", "models": ["coi"]}),
+    );
+    assert_eq!(p_cov["schema"], "informal.proposal/1");
+    assert_eq!(p_cov["proposal"]["state"], "pending");
+    assert_eq!(p_cov["proposal"]["kind"], "command");
+    let cov_list = call(&prop_api, "check_cov", json!({"action": "list"}));
+    assert_eq!(cov_list["initialized"], false);
+
+    let p_spv = call(
+        &prop_api,
+        "check_spv",
+        json!({"action": "create", "name": "sec_rule", "from": ["en"], "to": ["q"]}),
+    );
+    assert_eq!(p_spv["schema"], "informal.proposal/1");
+    assert_eq!(p_spv["proposal"]["state"], "pending");
+    let spv_list = call(&prop_api, "check_spv", json!({"action": "list"}));
+    assert_eq!(spv_list["rules"], json!([]));
+
+    let p_xp = call(
+        &prop_api,
+        "check_xprop",
+        json!({"action": "init", "targets": ["outputs"]}),
+    );
+    assert_eq!(p_xp["schema"], "informal.proposal/1");
+    assert_eq!(p_xp["proposal"]["state"], "pending");
+    let xp_list = call(&prop_api, "check_xprop", json!({"action": "list"}));
+    assert_eq!(xp_list["initialized"], false);
+
+    let props_after = call(&prop_api, "property_list", json!({}));
+    assert!(
+        !props_after["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"].as_str().unwrap_or("").contains("pwn")),
+        "propose mode created unexpected `pwn` property: {props_after}"
+    );
+}
+
+#[test]
+fn proposal_validate_broken_assume_fails_closed() {
+    let Some(api) = api(Mode::Propose, "validate-broken-assume") else {
+        return;
+    };
+    call(
+        &api,
+        "session_open",
+        json!({"script": "tests/fpv/counter/counter.jg.tcl"}),
+    );
+
+    // Syntactically malformed assumption (`en &&`) passes name checks during
+    // `add_property_in` and fails lowering inside `environment_now(depth)`.
+    // `proposal_validate` must fail closed with `verdict: "reject"` and
+    // `ready_to_propose: false` instead of returning `"pass"`.
+    let broken = call(
+        &api,
+        "proposal_validate",
+        json!({
+            "kind": "assume",
+            "expr": "en &&",
+            "targets": [],
+            "check_covers": false,
+            "check_dead_end": false
+        }),
+    );
+    assert_eq!(broken["schema"], "informal.validate/1");
+    assert_eq!(broken["verdict"], "reject", "{broken:#}");
+    assert_eq!(broken["ready_to_propose"], false, "{broken:#}");
+    assert!(
+        broken["environment"]["error"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        "expected recorded environment error in {broken:#}"
+    );
+    assert_eq!(broken["environment"]["checked"], false);
+}

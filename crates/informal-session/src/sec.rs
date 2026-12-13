@@ -319,6 +319,22 @@ struct DualTarget {
     latency: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StateSortKey {
+    BitVec(u32),
+    Array { index_width: u32, elem_width: u32 },
+}
+
+fn state_sort_key(m: &Model, sort_id: u32) -> Option<StateSortKey> {
+    match m.sort(sort_id)? {
+        Sort::BitVec(w) => Some(StateSortKey::BitVec(w)),
+        Sort::Array { index, element } => Some(StateSortKey::Array {
+            index_width: m.width(index)?,
+            elem_width: m.width(element)?,
+        }),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_dual_miter_btor2(
     m_spec: &Model,
@@ -413,7 +429,16 @@ fn build_dual_miter_btor2(
     let sort_spec = map_sorts(m_spec)?;
     let sort_imp = map_sorts(m_imp)?;
     let sort1 = ensure_bv(1, &mut out, &mut bv_sort_by_width, &mut alloc);
-    let sort_target = ensure_bv(target.width, &mut out, &mut bv_sort_by_width, &mut alloc);
+    let sort_target = if !lec && target.latency > 0 {
+        Some(ensure_bv(
+            target.width,
+            &mut out,
+            &mut bv_sort_by_width,
+            &mut alloc,
+        ))
+    } else {
+        None
+    };
 
     let mut map_s: HashMap<u32, u32> = HashMap::new();
     let mut map_i: HashMap<u32, u32> = HashMap::new();
@@ -468,8 +493,7 @@ fn build_dual_miter_btor2(
             Op::State => {
                 let orig_srt = l.sort.unwrap();
                 let srt = sort_spec[&orig_srt];
-                let is_bv = matches!(m_spec.sort(orig_srt), Some(Sort::BitVec(_)));
-                if lec && is_bv {
+                if lec {
                     if let Some(&kp_rel) = spec_kp_state.get(&l.id) {
                         let nid = alloc();
                         let _ = writeln!(out, "{nid} input {srt} keypoint.{kp_rel}");
@@ -573,8 +597,7 @@ fn build_dual_miter_btor2(
             Op::State => {
                 let orig_srt = l.sort.unwrap();
                 let srt = sort_imp[&orig_srt];
-                let is_bv = matches!(m_imp.sort(orig_srt), Some(Sort::BitVec(_)));
-                if lec && is_bv {
+                if lec {
                     if let Some(&spec_st) = imp_to_spec_state.get(&l.id) {
                         map_i.insert(l.id, map_s[&spec_st]);
                         continue;
@@ -682,10 +705,17 @@ fn build_dual_miter_btor2(
     // 4. Translate `spec_ref` (optionally delayed by `target.latency`) and `imp_ref`.
     let mut spec_val = tr(target.spec_ref, &map_s, "spec")?;
     let imp_val = tr(target.imp_ref, &map_i, "imp")?;
-    trace_outputs.push((spec_val, format!("spec.{}", target.spec_sig)));
-    trace_outputs.push((imp_val, format!("imp.{}", target.imp_sig)));
+    let is_bv_target = m_spec
+        .line(target.spec_ref.unsigned_abs() as u32)
+        .and_then(|l| l.sort)
+        .is_some_and(|sid| matches!(m_spec.sort(sid), Some(Sort::BitVec(_))));
+    if is_bv_target {
+        trace_outputs.push((spec_val, format!("spec.{}", target.spec_sig)));
+        trace_outputs.push((imp_val, format!("imp.{}", target.imp_sig)));
+    }
 
     if !lec && target.latency > 0 {
+        let sort_target = sort_target.expect("bitvec target sort");
         let z_tgt = alloc();
         let _ = writeln!(out, "{z_tgt} zero {sort_target}");
         for stage in 0..target.latency {
@@ -784,7 +814,7 @@ fn find_input_line(m: &Model, top: &str, name: &str) -> Option<(u32, u32, String
     None
 }
 
-fn find_state_line(m: &Model, top: &str, name: &str) -> Option<(u32, Option<u32>, String)> {
+fn find_state_line(m: &Model, top: &str, name: &str) -> Option<(u32, Option<StateSortKey>, String)> {
     let rel_target = strip_top(name.trim(), Some(top));
     for l in m.with_op(Op::State) {
         let Some(sym) = l.symbol.as_deref() else {
@@ -792,8 +822,8 @@ fn find_state_line(m: &Model, top: &str, name: &str) -> Option<(u32, Option<u32>
         };
         let rel = strip_top(sym, Some(top));
         if rel == rel_target {
-            let w = l.sort.and_then(|s| m.width(s));
-            return Some((l.id, w, rel.to_string()));
+            let sk = l.sort.and_then(|s| state_sort_key(m, s));
+            return Some((l.id, sk, rel.to_string()));
         }
     }
     None
@@ -999,9 +1029,9 @@ pub(crate) fn prove_sec_from_btor(
             .ok_or_else(|| format!("check_sec -map -state: `{s_name}` not found in spec"))?;
         let (iid, iw, _) = find_state_line(&m_imp, imp_top, i_name)
             .ok_or_else(|| format!("check_sec -map -state: `{i_name}` not found in imp"))?;
-        if sw != iw {
+        if sw.is_none() || sw != iw {
             return Err(format!(
-                "check_sec -map -state: width mismatch `{s_name}` ({sw:?}) vs `{i_name}` ({iw:?})"
+                "check_sec -map -state: sort mismatch `{s_name}` ({sw:?}) vs `{i_name}` ({iw:?})"
             ));
         }
         if paired_spec_st.insert(sid) && paired_imp_st.insert(iid) {
@@ -1021,11 +1051,13 @@ pub(crate) fn prove_sec_from_btor(
         }
         if let Some((iid, iw, _)) = find_state_line(&m_imp, imp_top, rel_s) {
             if !paired_imp_st.contains(&iid) {
-                let sw = l_s.sort.and_then(|st| m_spec.width(st));
-                if sw == iw {
-                    paired_spec_st.insert(l_s.id);
-                    paired_imp_st.insert(iid);
-                    state_pairs.push((l_s.id, iid, rel_s.to_string()));
+                let sw = l_s.sort.and_then(|st| state_sort_key(&m_spec, st));
+                if let (Some(sk), Some(ik)) = (sw, iw) {
+                    if sk == ik {
+                        paired_spec_st.insert(l_s.id);
+                        paired_imp_st.insert(iid);
+                        state_pairs.push((l_s.id, iid, rel_s.to_string()));
+                    }
                 }
             }
         }
@@ -1045,12 +1077,16 @@ pub(crate) fn prove_sec_from_btor(
             .map(|l| (l.args[0].unsigned_abs() as u32, l.args[1]))
             .collect();
         for &(sid, iid, ref rel) in &state_pairs {
-            let Some(w) = m_spec
+            let Some(sk) = m_spec
                 .line(sid)
                 .and_then(|l| l.sort)
-                .and_then(|s| m_spec.width(s))
+                .and_then(|s| state_sort_key(&m_spec, s))
             else {
                 continue;
+            };
+            let w = match sk {
+                StateSortKey::BitVec(w) => w,
+                StateSortKey::Array { elem_width, .. } => elem_width,
             };
             if let (Some(&ns), Some(&ni)) = (spec_next.get(&sid), imp_next.get(&iid)) {
                 targets.push(DualTarget {
@@ -1238,10 +1274,18 @@ pub(crate) fn prove_sec_from_btor(
             }
             Verdict::Unsafe { mut depth } => {
                 let witness = run.witness.as_deref();
+                let has_arrays = engine_btor.contains(" sort array ");
                 match s.write_trace(&tgt.name, &btor_path, witness, depth) {
                     Ok((path, d)) => {
                         depth.get_or_insert(d as u32);
                         trace_path = Some(path);
+                        SecStatus::Cex { depth }
+                    }
+                    Err(Some(_)) if has_arrays => {
+                        s.log(&format!(
+                            "check_sec {}: bit-level VCD replay unavailable for unblasted Sort::Array miter; preserving word-level CEX",
+                            tgt.name
+                        ));
                         SecStatus::Cex { depth }
                     }
                     Err(Some(why)) => {

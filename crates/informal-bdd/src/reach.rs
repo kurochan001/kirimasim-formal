@@ -263,15 +263,18 @@ fn run_inner(
     }
     let qid_inputs = mgr.fresh_quant_id();
 
+    let init_c = mgr.and(init_raw, c_bdd)?;
     let c_state = mgr.exists(c_bdd, &input_mask, qid_inputs)?;
-    let init_state = mgr.exists(init_raw, &input_mask, qid_inputs)?;
-    let r0 = mgr.and(init_state, c_state)?;
+    let r0 = mgr.exists(init_c, &input_mask, qid_inputs)?;
     let bad_c_bdd = mgr.and(c_bdd, bad_bdd)?;
     let bad_state = mgr.exists(bad_c_bdd, &input_mask, qid_inputs)?;
 
-    // Check depth 0 immediately (handles combinational 0-latch models cleanly too).
-    if mgr.and(r0, bad_state)? != FALSE {
-        return extract_cex(g, &layout, &mut mgr, &[r0], c_bdd, bad_c_bdd, &next_bdds);
+    // Check depth 0 directly against `init_raw ∧ c_bdd ∧ bad_bdd` before quantifying inputs
+    // so frame-0 primary inputs shared across `Init::Expr`, constraints, and bads are never decoupled.
+    if mgr.and(init_c, bad_bdd)? != FALSE {
+        return extract_cex(
+            g, &layout, &mut mgr, &[r0], init_raw, c_bdd, bad_c_bdd, &next_bdds,
+        );
     }
     if g.latches.is_empty() {
         return extract_safe_certificate(g, &layout, &mut mgr, r0, max_isop_cubes);
@@ -300,15 +303,18 @@ fn run_inner(
             output: None,
         });
 
+        let step_src = if depth == 0 { init_c } else { frontier };
         let img = image_step(
-            &layout, &mut mgr, frontier, c_bdd, c_state, &pre_mask, pre_qid, &clusters,
+            &layout, &mut mgr, step_src, c_bdd, c_state, &pre_mask, pre_qid, &clusters,
         )?;
         let new_states = mgr.and(img, neg(reached))?;
         depth += 1;
 
         if mgr.and(new_states, bad_state)? != FALSE {
             rings.push(new_states);
-            return extract_cex(g, &layout, &mut mgr, &rings, c_bdd, bad_c_bdd, &next_bdds);
+            return extract_cex(
+                g, &layout, &mut mgr, &rings, init_raw, c_bdd, bad_c_bdd, &next_bdds,
+            );
         }
         if new_states == FALSE {
             break;
@@ -443,11 +449,13 @@ fn extract_safe_certificate(
     Ok(ReachOutcome::Safe(lemmas))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_cex(
     g: &Aig,
     layout: &Layout,
     mgr: &mut BddMgr<'_>,
     rings: &[Bdd],
+    init_raw: Bdd,
     c_bdd: Bdd,
     bad_c_bdd: Bdd,
     next_bdds: &[Bdd],
@@ -456,7 +464,10 @@ fn extract_cex(
     let mut inputs: Vec<Vec<bool>> = vec![Vec::new(); d + 1];
 
     // Pick a bad (s_d, i_d) in the final onion ring.
-    let end_set = mgr.and(rings[d], bad_c_bdd)?;
+    let mut end_set = mgr.and(rings[d], bad_c_bdd)?;
+    if d == 0 {
+        end_set = mgr.and(end_set, init_raw)?;
+    }
     let assign = mgr
         .any_sat(end_set)
         .expect("non-empty bad intersection must have a satisfying assignment");
@@ -466,6 +477,9 @@ fn extract_cex(
     // Walk backward through onion rings `t = d-1 ..= 0`.
     for t in (0..d).rev() {
         let mut pre = mgr.and(rings[t], c_bdd)?;
+        if t == 0 {
+            pre = mgr.and(pre, init_raw)?;
+        }
         for (li, &nb) in next_bdds.iter().enumerate() {
             let target = if cur_state[li] { nb } else { neg(nb) };
             pre = mgr.and(pre, target)?;

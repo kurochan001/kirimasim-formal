@@ -313,14 +313,20 @@ impl Api {
                 let mut env_conflict = false;
                 let mut env_allowed: Option<u32> = None;
                 let mut conflict_set: Vec<String> = Vec::new();
+                let mut env_error: Option<String> = None;
                 let mut dead_end_val = json!({"checked": false, "found": false});
                 if kind == "assume" {
-                    if let Ok(env) = s.environment_now(depth) {
-                        env_conflict = env.conflict();
-                        env_allowed = env.allowed;
-                        conflict_set = env.conflict_set;
+                    match s.environment_now(depth) {
+                        Ok(env) => {
+                            env_conflict = env.conflict();
+                            env_allowed = env.allowed;
+                            conflict_set = env.conflict_set;
+                        }
+                        Err(e) => {
+                            env_error = Some(e.to_string());
+                        }
                     }
-                    if !env_conflict && check_dead_end {
+                    if !env_conflict && env_error.is_none() && check_dead_end {
                         match s.dead_end_now(depth.min(10)) {
                             Ok(Some(de)) => {
                                 dead_end_val = json!({
@@ -375,6 +381,7 @@ impl Api {
 
                 // 3. Prove targets & cover regression in the scratch task.
                 let should_check_impact = !env_conflict
+                    && env_error.is_none()
                     && !dead_end_found
                     && (matches!(kind.as_str(), "assume" | "cut_point")
                         || (kind == "assert" && cand_promoted));
@@ -467,6 +474,7 @@ impl Api {
                     _ => false,
                 };
                 let verdict = if env_conflict
+                    || env_error.is_some()
                     || dead_end_found
                     || !vacuous_assertions.is_empty()
                     || !lost_covers.is_empty()
@@ -483,7 +491,11 @@ impl Api {
                 };
 
                 let ready_to_propose = verdict != "reject";
-                let next_step = if env_conflict {
+                let next_step = if let Some(ref e) = env_error {
+                    format!(
+                        "REJECTED: environment check failed ({e}). Fix the assumption syntax or signal references — do NOT call proposal_add."
+                    )
+                } else if env_conflict {
                     format!(
                         "REJECTED: assumption conflicts with the environment (allowed {:?}/{depth} steps; conflict_set: {:?}). Weaken or discard this assumption — do NOT call proposal_add.",
                         env_allowed, conflict_set
@@ -518,19 +530,24 @@ impl Api {
                     )
                 };
 
+                let mut env_obj = json!({
+                    "checked": kind == "assume" && env_error.is_none(),
+                    "asked_depth": depth,
+                    "allowed_steps": env_allowed,
+                    "conflict": env_conflict,
+                    "conflict_set": conflict_set,
+                });
+                if let Some(ref e) = env_error {
+                    env_obj["error"] = json!(e);
+                }
+
                 Ok(json!({
                     "schema": "informal.validate/1",
                     "verdict": verdict,
                     "ready_to_propose": ready_to_propose,
                     "kind": kind,
                     "text": text,
-                    "environment": {
-                        "checked": kind == "assume",
-                        "asked_depth": depth,
-                        "allowed_steps": env_allowed,
-                        "conflict": env_conflict,
-                        "conflict_set": conflict_set,
-                    },
+                    "environment": env_obj,
                     "dead_end": dead_end_val,
                     "overconstraint_warnings": overconstraint_warnings,
                     "candidate_result": candidate_result,

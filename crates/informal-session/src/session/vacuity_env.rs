@@ -316,7 +316,29 @@ impl Session {
         }
         self.check_reset_and_clocks().map_err(|e| anyhow!(e))?;
         let task = self.current_task.clone();
-        let (btor, _) = self.lower(&task).map_err(|e| anyhow!(e))?;
+        let (btor, props) = self.lower(&task).map_err(|e| anyhow!(e))?;
+        let active_assumes: Vec<String> = self
+            .props
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.task == task && p.enabled && p.kind == Kind::Assume)
+            .map(|(i, _)| self.check_name(i))
+            .collect();
+        let mut broken = Vec::new();
+        for f in &props {
+            let tname = super::target_name(&f.name);
+            if !active_assumes.iter().any(|a| a == &tname) {
+                continue;
+            }
+            match (&f.unsupported, &f.error) {
+                (Some(why), _) => broken.push(format!("assume `{}` is not supported yet: {why}", f.name)),
+                (None, Some(e)) => broken.push(format!("assume `{}` failed to compile: {e}", f.name)),
+                (None, None) => {}
+            }
+        }
+        if !broken.is_empty() {
+            anyhow::bail!("{}", broken.join("; "));
+        }
         let env = self.check_environment(&task, &btor, depth);
         self.report_environment(&env);
         self.environment = Some(env.clone());

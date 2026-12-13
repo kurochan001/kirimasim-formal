@@ -107,7 +107,7 @@ impl Engine for BddEngine {
                     g.folded.is_some(),
                 );
                 let mut r = result(self.name(), checked, t0);
-                if matches!(r.verdict, Verdict::Unsafe { .. }) {
+                if matches!(r.verdict, Verdict::Unsafe { .. }) && g.folded.is_none() {
                     r.witness = Some(witness);
                 }
                 Ok(r)
@@ -160,8 +160,40 @@ mod tests {
 ";
         let r_bug = run_btor2("deep-500", deep_bug);
         assert_eq!(r_bug.verdict, Verdict::Unsafe { depth: Some(500) });
-        assert!(matches!(r_bug.certificate, Some(Certificate::Trace { .. })));
-        assert!(r_bug.witness.is_some());
+        assert!(matches!(
+            r_bug.certificate,
+            Some(Certificate::Trace { ref inputs, .. }) if inputs.len() == 501
+        ));
+        // `cnt[0]` toggles every cycle so `prepare_ctx_fold` folds it; folded models
+        // must not attach a half-depth (`depth 250`) witness.
+        assert!(r_bug.witness.is_none());
+
+        // 1b. Unfolded enabled counter (input `en` prevents folding): emits an exact `depth 50` witness.
+        let unfolded_bug = "\
+1 sort bitvec 8
+2 sort bitvec 1
+3 zero 1
+4 one 1
+5 input 2 en
+6 state 1 cnt
+7 init 1 6 3
+8 add 1 6 4
+9 ite 1 5 8 6
+10 next 1 6 9
+11 constd 1 50
+12 eq 2 6 11
+13 bad 12
+";
+        let r_unfolded = run_btor2("unfolded-50", unfolded_bug);
+        assert_eq!(r_unfolded.verdict, Verdict::Unsafe { depth: Some(50) });
+        assert!(matches!(
+            r_unfolded.certificate,
+            Some(Certificate::Trace { ref inputs, .. }) if inputs.len() == 51
+        ));
+        assert!(r_unfolded
+            .witness
+            .as_deref()
+            .is_some_and(|w| w.contains("\ndepth 50\n")));
 
         // 2. Safe 10-bit wrapping counter (0..=600, bad == 700): certified ISOP invariant!
         let safe_wrap = "\
@@ -275,5 +307,113 @@ mod tests {
         let latency = Instant::now().saturating_duration_since(t_cancel);
         assert!(!res.verdict.is_definitive(), "{res:?}");
         assert!(latency < Duration::from_secs(1), "latency={latency:?}");
+    }
+
+    #[test]
+    fn bdd_frame0_shared_input_init_expr_and_folded_witness() {
+        if informal_sat::Cadical::signature().is_none() {
+            return;
+        }
+        // 1. Frame-0 shared input between `Init::Expr` and `constraint`:
+        //    `init s = i; constraint !i; next s = s; bad s` is Safe (never decoupled).
+        let shared_init_constraint = "\
+1 sort bitvec 1
+2 input 1 i
+3 state 1 s
+4 init 1 3 2
+5 next 1 3 3
+6 not 1 2
+7 constraint 6
+8 bad 3
+";
+        let r_safe = run_btor2("frame0-shared-init-c", shared_init_constraint);
+        assert_eq!(r_safe.verdict, Verdict::Safe);
+        assert!(matches!(
+            r_safe.certificate,
+            Some(Certificate::Invariant { .. })
+        ));
+
+        // 2. Frame-0 shared input between `Init::Expr` and `next` at depth 0 -> depth 1:
+        //    `init s1 = i; init s2 = 0; init step = 0; next s1 = s1; next s2 = step ? s2 : i;
+        //     next step = 1; bad = step & (s1 ^ s2)` is reachable-safe (no spurious CEX at depth 1).
+        let shared_init_next = "\
+1 sort bitvec 1
+2 zero 1
+3 one 1
+4 input 1 i
+5 state 1 s1
+6 init 1 5 4
+7 next 1 5 5
+8 state 1 s2
+9 init 1 8 2
+10 state 1 step
+11 init 1 10 2
+12 next 1 10 3
+13 ite 1 10 8 4
+14 next 1 8 13
+15 xor 1 5 8
+16 and 1 10 15
+17 bad 16
+";
+        let dir = std::env::temp_dir().join(format!(
+            "informal-bdd-frame0-shared-next-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.btor2");
+        std::fs::write(&path, shared_init_next).unwrap();
+        let req = CheckRequest::new(path, ModelFormat::Btor2, Duration::from_secs(15));
+        let ctx = RunContext::new(req.timeout);
+        let g = prepare_ctx_fold(&req, &ctx, false).unwrap();
+        assert!(matches!(
+            run_reachability(&g, None, DEFAULT_MAX_NODES, DEFAULT_MAX_ISOP_CUBES, &ctx),
+            ReachOutcome::Safe(_)
+        ));
+
+        // 3. Clock-folded unsafe model: `clk` toggles every cycle, 3-bit counter increments on
+        //    `clk == 1`, `bad = (cnt == 2)` hits at unfolded depth 4 (folded depth 2).
+        //    `BddEngine` must report unfolded depth 4, a certified trace, and NO half-depth witness.
+        let folded_bug = "\
+1 sort bitvec 1
+2 sort bitvec 3
+3 zero 1
+4 zero 2
+5 one 2
+6 state 1 clk
+7 init 1 6 3
+8 not 1 6
+9 next 1 6 8
+10 state 2 cnt
+11 init 2 10 4
+12 add 2 10 5
+13 ite 2 6 12 10
+14 next 2 10 13
+15 constd 2 2
+16 eq 1 10 15
+17 bad 16
+";
+        let fdir =
+            std::env::temp_dir().join(format!("informal-bdd-folded-bug-{}", std::process::id()));
+        std::fs::create_dir_all(&fdir).unwrap();
+        let fpath = fdir.join("m.btor2");
+        std::fs::write(&fpath, folded_bug).unwrap();
+        let freq = CheckRequest::new(fpath, ModelFormat::Btor2, Duration::from_secs(15));
+        let fctx = RunContext::new(freq.timeout);
+        let prepared = prepare_ctx_fold(&freq, &fctx, true).unwrap();
+        assert!(
+            prepared.folded.is_some(),
+            "test model must trigger clock folding"
+        );
+        let r_folded = BddEngine::default().check(&freq, &fctx).unwrap();
+        assert_eq!(r_folded.verdict, Verdict::Unsafe { depth: Some(4) });
+        assert!(matches!(
+            r_folded.certificate,
+            Some(Certificate::Trace { ref inputs, .. }) if inputs.len() == 5
+        ));
+        assert!(
+            r_folded.witness.is_none(),
+            "folded model must not attach a half-depth witness: {:?}",
+            r_folded.witness
+        );
     }
 }

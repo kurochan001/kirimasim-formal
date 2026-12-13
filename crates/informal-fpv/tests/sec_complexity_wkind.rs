@@ -719,3 +719,129 @@ endmodule
         prop.status
     );
 }
+
+#[test]
+fn sec_lec_identical_array_state_proves_safe() {
+    let wkind_engines = informal_bitwuzla::engines();
+    if !wkind_engines.iter().any(|e| e.name() == "informal-wkind") {
+        informal_engine::tool_missing("needs informal-bitwuzla / informal-wkind");
+        return;
+    }
+    let Some(eng) = all_engines() else { return };
+    let dir = temp_dir("sec_lec_array");
+
+    // 8,192-word uninitialized register file (> BLAST_WORDS = 4096) so svlang
+    // lowers `mem` as an unblasted Btor2 `Sort::Array` state.
+    let spec_sv = dir.join("rf_spec.sv");
+    let imp_same_sv = dir.join("rf_imp_same.sv");
+    let imp_bug_sv = dir.join("rf_imp_bug.sv");
+    let rtl_ok = r#"
+module rf (
+  input  logic        clk,
+  input  logic        wr_en,
+  input  logic [12:0] wr_addr,
+  input  logic [15:0] wr_data,
+  input  logic [12:0] rd_addr,
+  output logic [15:0] rd_data
+);
+  logic [15:0] mem [0:8191];
+
+  always_ff @(posedge clk) begin
+    if (wr_en) begin
+      mem[wr_addr] <= wr_data;
+    end
+  end
+
+  assign rd_data = mem[rd_addr];
+endmodule
+"#;
+    let rtl_bug = r#"
+module rf (
+  input  logic        clk,
+  input  logic        wr_en,
+  input  logic [12:0] wr_addr,
+  input  logic [15:0] wr_data,
+  input  logic [12:0] rd_addr,
+  output logic [15:0] rd_data
+);
+  logic [15:0] mem [0:8191];
+
+  always_ff @(posedge clk) begin
+    if (wr_en) begin
+      mem[wr_addr] <= wr_data ^ 16'h0001;
+    end
+  end
+
+  assign rd_data = mem[rd_addr];
+endmodule
+"#;
+    std::fs::write(&spec_sv, rtl_ok).unwrap();
+    std::fs::write(&imp_same_sv, rtl_ok).unwrap();
+    std::fs::write(&imp_bug_sv, rtl_bug).unwrap();
+
+    // 1. Identical designs with `Sort::Array` state must prove ALL checks (`lec_out_rd_data`
+    //    and `lec_reg_mem`) Safe under `check_sec -lec`.
+    let sh = Shell::new(Session::new(eng.clone(), dir.join("work_same")), Flavor::Jg);
+    sh.eval(&format!(
+        "check_sec -setup -lec -spec {{{}}} -imp {{{}}} -clock clk -prove",
+        spec_sv.display(),
+        imp_same_sv.display()
+    ))
+    .unwrap();
+    {
+        let s = sh.session.borrow();
+        assert!(
+            s.sec.checks.iter().any(|c| c.name == "lec_out_rd_data"),
+            "missing lec_out_rd_data in {:?}",
+            s.sec.checks
+        );
+        assert!(
+            s.sec.checks.iter().any(|c| c.name == "lec_reg_mem"),
+            "missing lec_reg_mem in {:?}",
+            s.sec.checks
+        );
+        for c in &s.sec.checks {
+            assert_eq!(
+                c.status,
+                informal_fpv::sec::SecStatus::Proven,
+                "identical Sort::Array LEC check `{}` must prove safe, got {:?}",
+                c.name,
+                c.status
+            );
+        }
+    }
+
+    // 2. Divergent write logic into the `Sort::Array` must be caught as CEX on `lec_reg_mem`
+    //    while `lec_out_rd_data` (reading the shared keypoint array) remains Proven.
+    let sh_bug = Shell::new(Session::new(eng, dir.join("work_bug")), Flavor::Jg);
+    sh_bug
+        .eval(&format!(
+            "check_sec -setup -lec -spec {{{}}} -imp {{{}}} -clock clk -prove",
+            spec_sv.display(),
+            imp_bug_sv.display()
+        ))
+        .unwrap();
+    {
+        let s = sh_bug.session.borrow();
+        let out_chk = s
+            .sec
+            .checks
+            .iter()
+            .find(|c| c.name == "lec_out_rd_data")
+            .expect("lec_out_rd_data");
+        assert_eq!(out_chk.status, informal_fpv::sec::SecStatus::Proven);
+        let mem_chk = s
+            .sec
+            .checks
+            .iter()
+            .find(|c| c.name == "lec_reg_mem")
+            .expect("lec_reg_mem");
+        assert!(
+            matches!(mem_chk.status, informal_fpv::sec::SecStatus::Cex { .. }),
+            "buggy array write must be falsified on lec_reg_mem, got {:?}",
+            mem_chk.status
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

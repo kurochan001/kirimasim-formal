@@ -1150,18 +1150,39 @@ pub fn replay_unsafe_bad(g: &Aig, depth: usize, trace: &Trace) -> Result<usize, 
             };
         }
     };
-    let has_expr = g.latches.iter().any(|l| matches!(l.init, Init::Expr(_)));
+    let expr_count = g
+        .latches
+        .iter()
+        .filter(|l| matches!(l.init, Init::Expr(_)))
+        .count();
     for k in 0..=depth {
         eval(&mut v, &state, k);
-        if k == 0 && has_expr {
+        if k == 0 && expr_count > 0 {
             // Inits given by an expression (Btor2) are whatever it says in
-            // frame 0; the trace's values for them do not matter.
-            for (i, l) in g.latches.iter().enumerate() {
+            // frame 0; iterate to fixpoint for chained Init::Expr latches.
+            for _ in 0..expr_count {
+                let mut changed = false;
+                for (i, l) in g.latches.iter().enumerate() {
+                    if let Init::Expr(x) = l.init {
+                        let val = lv(&v, x);
+                        if state[i] != val {
+                            state[i] = val;
+                            changed = true;
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+                eval(&mut v, &state, k);
+            }
+            for l in &g.latches {
                 if let Init::Expr(x) = l.init {
-                    state[i] = lv(&v, x);
+                    if lv(&v, l.lit) != lv(&v, x) {
+                        return Err("unsafe fails: trace violates init expression".into());
+                    }
                 }
             }
-            eval(&mut v, &state, k);
         }
         if g.constraints.iter().any(|&c| !lv(&v, c)) {
             return Err(format!(
@@ -1404,5 +1425,73 @@ mod tests {
             check_folded(&g, &[vec![neg(clk)], vec![OK ^ 1]], &sat),
             Err("init fails".into())
         );
+    }
+
+    #[test]
+    fn replay_unsafe_init_expr_chained_and_unsat_rejected() {
+        // (a) Chained Init::Expr (`init s1 = in0; init s2 = s1; bad = s2`).
+        let mut chained = Aig::new();
+        let in0 = chained.input();
+        let s1 = chained.latch(Init::Expr(in0));
+        let s2 = chained.latch(Init::Expr(s1));
+        chained.set_next(s1, s1);
+        chained.set_next(s2, s2);
+        chained.bads.push(s2);
+
+        // Even with stale trace.init = [false, false], fixpoint evaluation
+        // propagates in0 = true through s1 -> s2 and reaches bad at depth 0.
+        let t_hit = Trace {
+            init: vec![false, false],
+            inputs: vec![vec![true]],
+        };
+        assert_eq!(replay_unsafe_bad(&chained, 0, &t_hit), Ok(0));
+
+        // When in0 = false, s1 = s2 = false so bad does not trigger.
+        let t_miss = Trace {
+            init: vec![true, true],
+            inputs: vec![vec![false]],
+        };
+        assert_eq!(
+            replay_unsafe_bad(&chained, 0, &t_miss),
+            Err("unsafe fails: simulated trace does not reach a bad state".into())
+        );
+
+        // (b) Unsatisfiable / cyclic Init::Expr (`init s = !s; bad = TRUE`)
+        // must reject spurious traces regardless of trace.init.
+        let mut unsat = Aig::new();
+        let s = unsat.latch(Init::Free);
+        unsat.latches[0].init = Init::Expr(neg(s));
+        unsat.set_next(s, s);
+        unsat.bads.push(TRUE);
+        for init_val in [false, true] {
+            let t = Trace {
+                init: vec![init_val],
+                inputs: vec![vec![]],
+            };
+            assert_eq!(
+                replay_unsafe_bad(&unsat, 0, &t),
+                Err("unsafe fails: trace violates init expression".into())
+            );
+        }
+
+        // Also reject a 2-latch odd cycle (`init a = b; init b = !a`).
+        let mut odd_cycle = Aig::new();
+        let a = odd_cycle.latch(Init::Free);
+        let b = odd_cycle.latch(Init::Free);
+        odd_cycle.latches[0].init = Init::Expr(b);
+        odd_cycle.latches[1].init = Init::Expr(neg(a));
+        odd_cycle.set_next(a, a);
+        odd_cycle.set_next(b, b);
+        odd_cycle.bads.push(TRUE);
+        for init_pair in [[false, false], [false, true], [true, false], [true, true]] {
+            let t = Trace {
+                init: init_pair.to_vec(),
+                inputs: vec![vec![]],
+            };
+            assert_eq!(
+                replay_unsafe_bad(&odd_cycle, 0, &t),
+                Err("unsafe fails: trace violates init expression".into())
+            );
+        }
     }
 }

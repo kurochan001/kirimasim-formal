@@ -1,4 +1,4 @@
-use super::{b, list, n, obj, one_of, property, s, schema, Tool};
+use super::{b, list, n, obj, one_of, property, proposal, s, Tool};
 
 pub(super) fn all() -> Vec<Tool> {
     vec![
@@ -11,12 +11,13 @@ pub(super) fn all() -> Vec<Tool> {
                     ("action", one_of(&["init", "measure", "list", "clear"], "")),
                     ("models", list(one_of(&["coi", "branch", "toggle", "functional", "all"], ""), "")),
                     ("proof_core", b("Use minimal proof-core COI on proven assertions")),
+                    ("rationale", s("Why (optional in propose mode)")),
                 ],
                 &["action"],
             ),
             output: obj(
                 &[
-                    schema("informal.cov/1"),
+                    ("schema", s("informal.cov/1, or informal.proposal/1 in propose mode")),
                     ("initialized", b("")),
                     ("measured", b("")),
                     ("proof_core", b("")),
@@ -39,8 +40,9 @@ pub(super) fn all() -> Vec<Tool> {
                             "",
                         ),
                     ),
+                    ("proposal", proposal()),
                 ],
-                &["schema", "initialized", "measured", "models", "items"],
+                &["schema"],
             ),
             changes: true,
         },
@@ -52,16 +54,18 @@ pub(super) fn all() -> Vec<Tool> {
                 &[
                     ("action", one_of(&["load", "prove", "list", "clear"], "")),
                     ("file", s("Connectivity CSV path below the workspace root (for load)")),
+                    ("rationale", s("Why (optional in propose mode)")),
                 ],
                 &["action"],
             ),
             output: obj(
                 &[
-                    schema("informal.conn/1"),
+                    ("schema", s("informal.conn/1, or informal.proposal/1 in propose mode")),
                     ("count", n("")),
                     ("properties", list(property(), "")),
+                    ("proposal", proposal()),
                 ],
-                &["schema", "count", "properties"],
+                &["schema"],
             ),
             changes: true,
         },
@@ -75,12 +79,13 @@ pub(super) fn all() -> Vec<Tool> {
                     ("targets", list(one_of(&["outputs", "control", "memories", "assertions", "all"], ""), "")),
                     ("x_sources", list(s(""), "Additional signals allowed to diverge with X")),
                     ("to", list(s(""), "Explicit sink signals to check")),
+                    ("rationale", s("Why (optional in propose mode)")),
                 ],
                 &["action"],
             ),
             output: obj(
                 &[
-                    schema("informal.xprop/1"),
+                    ("schema", s("informal.xprop/1, or informal.proposal/1 in propose mode")),
                     ("initialized", b("")),
                     ("report", s("")),
                     (
@@ -100,8 +105,9 @@ pub(super) fn all() -> Vec<Tool> {
                             "",
                         ),
                     ),
+                    ("proposal", proposal()),
                 ],
-                &["schema", "initialized", "items"],
+                &["schema"],
             ),
             changes: true,
         },
@@ -116,12 +122,13 @@ pub(super) fn all() -> Vec<Tool> {
                     ("from", list(s(""), "Secret/tainted source signals")),
                     ("to", list(s(""), "Untrusted/observable sink signals")),
                     ("cond", s("Optional SystemVerilog guard expression")),
+                    ("rationale", s("Why (optional in propose mode)")),
                 ],
                 &["action"],
             ),
             output: obj(
                 &[
-                    schema("informal.spv/1"),
+                    ("schema", s("informal.spv/1, or informal.proposal/1 in propose mode")),
                     ("report", s("")),
                     (
                         "rules",
@@ -143,8 +150,9 @@ pub(super) fn all() -> Vec<Tool> {
                             "",
                         ),
                     ),
+                    ("proposal", proposal()),
                 ],
-                &["schema", "rules"],
+                &["schema"],
             ),
             changes: true,
         },
@@ -171,12 +179,13 @@ pub(super) fn all() -> Vec<Tool> {
                         ),
                     ),
                     ("assumptions", list(s(""), "Shared SystemVerilog environment assumptions")),
+                    ("rationale", s("Why (optional in propose mode)")),
                 ],
                 &["action"],
             ),
             output: obj(
                 &[
-                    schema("informal.sec/1"),
+                    ("schema", s("informal.sec/1, or informal.proposal/1 in propose mode")),
                     ("configured", b("")),
                     ("lec", b("")),
                     ("latency", n("")),
@@ -210,8 +219,9 @@ pub(super) fn all() -> Vec<Tool> {
                             "",
                         ),
                     ),
+                    ("proposal", proposal()),
                 ],
-                &["schema", "configured", "lec", "latency", "checks"],
+                &["schema"],
             ),
             changes: true,
         },
@@ -229,16 +239,18 @@ pub(super) fn all() -> Vec<Tool> {
                     ("rdata", s("Optional CSR read-data signal override")),
                     ("we", s("Optional CSR write-enable expression override")),
                     ("re", s("Optional CSR read-enable expression override")),
+                    ("rationale", s("Why (optional in propose mode)")),
                 ],
                 &["action"],
             ),
             output: obj(
                 &[
-                    schema("informal.csr/1"),
+                    ("schema", s("informal.csr/1, or informal.proposal/1 in propose mode")),
                     ("count", n("")),
                     ("properties", list(property(), "")),
+                    ("proposal", proposal()),
                 ],
-                &["schema", "count", "properties"],
+                &["schema"],
             ),
             changes: true,
         },
@@ -253,16 +265,18 @@ pub(super) fn all() -> Vec<Tool> {
                     ("role", one_of(&["master", "slave", "monitor"], "Default: `slave`")),
                     ("name", s("Optional VIP prefix name")),
                     ("prefix", s("Optional RTL bus signal prefix")),
+                    ("rationale", s("Why (optional in propose mode)")),
                 ],
                 &["action"],
             ),
             output: obj(
                 &[
-                    schema("informal.protocol/1"),
+                    ("schema", s("informal.protocol/1, or informal.proposal/1 in propose mode")),
                     ("count", n("")),
                     ("properties", list(property(), "")),
+                    ("proposal", proposal()),
                 ],
-                &["schema", "count", "properties"],
+                &["schema"],
             ),
             changes: true,
         },

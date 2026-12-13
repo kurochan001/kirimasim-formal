@@ -3663,6 +3663,10 @@
         "proof_core": {
           "description": "Use minimal proof-core COI on proven assertions",
           "type": "boolean"
+        },
+        "rationale": {
+          "description": "Why (optional in propose mode)",
+          "type": "string"
         }
       },
       "required": [
@@ -3720,20 +3724,68 @@
         "proof_core": {
           "type": "boolean"
         },
+        "proposal": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "assume",
+                "assert",
+                "cover",
+                "cut_point",
+                "command"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rationale": {
+              "type": "string"
+            },
+            "state": {
+              "description": "pending waits for a person; applied is in the session, tagged AI-added",
+              "enum": [
+                "pending",
+                "applied",
+                "rejected",
+                "withdrawn",
+                "undone",
+                "failed",
+                "gone"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "The expression, the signal, or the Tcl command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "text",
+            "rationale",
+            "state"
+          ],
+          "type": "object"
+        },
         "report": {
           "type": "string"
         },
         "schema": {
-          "const": "informal.cov/1",
+          "description": "informal.cov/1, or informal.proposal/1 in propose mode",
           "type": "string"
         }
       },
       "required": [
-        "schema",
-        "initialized",
-        "measured",
-        "models",
-        "items"
+        "schema"
       ],
       "type": "object"
     }
@@ -3754,6 +3806,10 @@
         },
         "file": {
           "description": "Connectivity CSV path below the workspace root (for load)",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why (optional in propose mode)",
           "type": "string"
         }
       },
@@ -4007,15 +4063,65 @@
           },
           "type": "array"
         },
+        "proposal": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "assume",
+                "assert",
+                "cover",
+                "cut_point",
+                "command"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rationale": {
+              "type": "string"
+            },
+            "state": {
+              "description": "pending waits for a person; applied is in the session, tagged AI-added",
+              "enum": [
+                "pending",
+                "applied",
+                "rejected",
+                "withdrawn",
+                "undone",
+                "failed",
+                "gone"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "The expression, the signal, or the Tcl command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "text",
+            "rationale",
+            "state"
+          ],
+          "type": "object"
+        },
         "schema": {
-          "const": "informal.conn/1",
+          "description": "informal.conn/1, or informal.proposal/1 in propose mode",
           "type": "string"
         }
       },
       "required": [
-        "schema",
-        "count",
-        "properties"
+        "schema"
       ],
       "type": "object"
     }
@@ -4032,6 +4138,10 @@
             "list",
             "clear"
           ],
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why (optional in propose mode)",
           "type": "string"
         },
         "targets": {
@@ -4100,18 +4210,68 @@
           },
           "type": "array"
         },
+        "proposal": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "assume",
+                "assert",
+                "cover",
+                "cut_point",
+                "command"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rationale": {
+              "type": "string"
+            },
+            "state": {
+              "description": "pending waits for a person; applied is in the session, tagged AI-added",
+              "enum": [
+                "pending",
+                "applied",
+                "rejected",
+                "withdrawn",
+                "undone",
+                "failed",
+                "gone"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "The expression, the signal, or the Tcl command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "text",
+            "rationale",
+            "state"
+          ],
+          "type": "object"
+        },
         "report": {
           "type": "string"
         },
         "schema": {
-          "const": "informal.xprop/1",
+          "description": "informal.xprop/1, or informal.proposal/1 in propose mode",
           "type": "string"
         }
       },
       "required": [
-        "schema",
-        "initialized",
-        "items"
+        "schema"
       ],
       "type": "object"
     }
@@ -4145,6 +4305,10 @@
           "description": "Rule name (optional for create)",
           "type": "string"
         },
+        "rationale": {
+          "description": "Why (optional in propose mode)",
+          "type": "string"
+        },
         "to": {
           "description": "Untrusted/observable sink signals",
           "items": {
@@ -4161,6 +4325,58 @@
     "name": "check_spv",
     "output": {
       "properties": {
+        "proposal": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "assume",
+                "assert",
+                "cover",
+                "cut_point",
+                "command"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rationale": {
+              "type": "string"
+            },
+            "state": {
+              "description": "pending waits for a person; applied is in the session, tagged AI-added",
+              "enum": [
+                "pending",
+                "applied",
+                "rejected",
+                "withdrawn",
+                "undone",
+                "failed",
+                "gone"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "The expression, the signal, or the Tcl command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "text",
+            "rationale",
+            "state"
+          ],
+          "type": "object"
+        },
         "report": {
           "type": "string"
         },
@@ -4208,13 +4424,12 @@
           "type": "array"
         },
         "schema": {
-          "const": "informal.spv/1",
+          "description": "informal.spv/1, or informal.proposal/1 in propose mode",
           "type": "string"
         }
       },
       "required": [
-        "schema",
-        "rules"
+        "schema"
       ],
       "type": "object"
     }
@@ -4263,6 +4478,10 @@
         "lec": {
           "description": "Combinational keypoint LEC mode instead of sequential SEC",
           "type": "boolean"
+        },
+        "rationale": {
+          "description": "Why (optional in propose mode)",
+          "type": "string"
         },
         "reset": {
           "description": "Active-high in-reset expression (e.g. `!rst_n`)",
@@ -4353,20 +4572,68 @@
         "lec": {
           "type": "boolean"
         },
+        "proposal": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "assume",
+                "assert",
+                "cover",
+                "cut_point",
+                "command"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rationale": {
+              "type": "string"
+            },
+            "state": {
+              "description": "pending waits for a person; applied is in the session, tagged AI-added",
+              "enum": [
+                "pending",
+                "applied",
+                "rejected",
+                "withdrawn",
+                "undone",
+                "failed",
+                "gone"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "The expression, the signal, or the Tcl command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "text",
+            "rationale",
+            "state"
+          ],
+          "type": "object"
+        },
         "report": {
           "type": "string"
         },
         "schema": {
-          "const": "informal.sec/1",
+          "description": "informal.sec/1, or informal.proposal/1 in propose mode",
           "type": "string"
         }
       },
       "required": [
-        "schema",
-        "configured",
-        "lec",
-        "latency",
-        "checks"
+        "schema"
       ],
       "type": "object"
     }
@@ -4395,6 +4662,10 @@
         },
         "prefix": {
           "description": "Optional RTL register/field signal prefix (e.g. `u_reg.`)",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why (optional in propose mode)",
           "type": "string"
         },
         "rdata": {
@@ -4664,15 +4935,65 @@
           },
           "type": "array"
         },
+        "proposal": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "assume",
+                "assert",
+                "cover",
+                "cut_point",
+                "command"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rationale": {
+              "type": "string"
+            },
+            "state": {
+              "description": "pending waits for a person; applied is in the session, tagged AI-added",
+              "enum": [
+                "pending",
+                "applied",
+                "rejected",
+                "withdrawn",
+                "undone",
+                "failed",
+                "gone"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "The expression, the signal, or the Tcl command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "text",
+            "rationale",
+            "state"
+          ],
+          "type": "object"
+        },
         "schema": {
-          "const": "informal.csr/1",
+          "description": "informal.csr/1, or informal.proposal/1 in propose mode",
           "type": "string"
         }
       },
       "required": [
-        "schema",
-        "count",
-        "properties"
+        "schema"
       ],
       "type": "object"
     }
@@ -4706,6 +5027,10 @@
             "axi4lite",
             "apb"
           ],
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why (optional in propose mode)",
           "type": "string"
         },
         "role": {
@@ -4968,15 +5293,65 @@
           },
           "type": "array"
         },
+        "proposal": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "assume",
+                "assert",
+                "cover",
+                "cut_point",
+                "command"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rationale": {
+              "type": "string"
+            },
+            "state": {
+              "description": "pending waits for a person; applied is in the session, tagged AI-added",
+              "enum": [
+                "pending",
+                "applied",
+                "rejected",
+                "withdrawn",
+                "undone",
+                "failed",
+                "gone"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "The expression, the signal, or the Tcl command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "text",
+            "rationale",
+            "state"
+          ],
+          "type": "object"
+        },
         "schema": {
-          "const": "informal.protocol/1",
+          "description": "informal.protocol/1, or informal.proposal/1 in propose mode",
           "type": "string"
         }
       },
       "required": [
-        "schema",
-        "count",
-        "properties"
+        "schema"
       ],
       "type": "object"
     }

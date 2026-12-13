@@ -1,0 +1,45 @@
+name: Fork regression
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bounded-cli:
+    if: github.repository == 'kurochan001/kirimasim-formal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      INFORMAL_CADICAL_DIR: ${{ github.workspace }}/target/cadical
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the fork automation
+        run: python3 -m unittest discover -s kirima -p 'test_*.py' -v
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tcl8.6-dev g++ make
+          rustup show active-toolchain
+          rustc --version
+      - name: Build standalone CaDiCaL
+        run: |
+          git clone --depth 1 --branch rel-3.0.1 https://github.com/arminbiere/cadical.git "$INFORMAL_CADICAL_DIR"
+          cd "$INFORMAL_CADICAL_DIR"
+          test "$(git rev-parse HEAD)" = c60730422e758ef1cebe7aeddf2dda31c996bf04
+          ./configure -fPIC
+          make -j4
+      - name: Test the adapter and its upstream dependencies
+        run: bash kirima/check.sh

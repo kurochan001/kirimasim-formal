@@ -1,6 +1,8 @@
 # kirimasim-formal
 
-[InFormal](https://github.com/mayurkubavat/informal/tree/8517a5b2880bf1d5f7178f718ac1c09f40b1144a) をベースに、同期 RTL の有界モデル検査（BMC）をバッチ実行するための CLI を追加したフォークです。上流の `informal` コマンド、証明エンジン、ライセンス、NOTICE は維持しています。
+[InFormal](https://github.com/mayurkubavat/informal) をベースに、同期 RTL の有界モデル検査（BMC）をバッチ実行するための CLI を追加したフォークです。上流の `informal` コマンド、証明エンジン、ライセンス、NOTICE は維持しています。
+
+[開発・上流同期の手順](DEVELOPMENT.ja.md) ・ [開発引き継ぎ](../HANDOFF.md)
 
 ## ビルドと試験
 
@@ -11,9 +13,8 @@ git clone --depth 1 --branch rel-3.0.1 https://github.com/arminbiere/cadical.git
 export INFORMAL_CADICAL_DIR="$(cd ../cadical && pwd)"
 test "$(git -C "$INFORMAL_CADICAL_DIR" rev-parse HEAD)" = c60730422e758ef1cebe7aeddf2dda31c996bf04
 (cd "$INFORMAL_CADICAL_DIR" && ./configure -fPIC && make -j4)
-cargo build --locked --release -p informal-cli
-cargo test --locked --release -p informal-cli --bin kirimasim-formal
-python3 kirima/smoke.py
+python3 -m unittest discover -s kirima -p 'test_*.py' -v
+bash kirima/check.sh
 target/release/kirimasim-formal reg1 4 kirima/reg1.sv target/run-reg1
 ~~~
 

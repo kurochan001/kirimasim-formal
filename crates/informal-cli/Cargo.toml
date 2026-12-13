@@ -1,5 +1,7 @@
 [package]
 name = "informal-cli"
+# Modified by the kirimasim-formal fork. Preserve cargo run after adding a second binary.
+default-run = "informal"
 description = "The informal command-line tool"
 version.workspace = true
 edition.workspace = true

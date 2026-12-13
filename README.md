@@ -1,3 +1,13 @@
+# kirimasim-formal
+
+This fork adds a bounded SystemVerilog batch command for the kirimasim series. It produces per-property results, distinguishes failed checks from incomplete runs, and leaves the upstream solver implementation intact.
+
+[Build and usage in Japanese](kirima/README.ja.md) · [Example](kirima/reg1.sv) · [Upstream base](https://github.com/mayurkubavat/informal/tree/8517a5b2880bf1d5f7178f718ac1c09f40b1144a)
+
+This README was modified for the fork. The original upstream documentation follows.
+
+---
+
 # InFormal
 
 InFormal is an open-source formal property verification (FPV) tool for digital designs, written in Rust and released under the Apache-2.0 license. It compiles IEEE 1800-2023 SystemVerilog and SVA through [svlang](https://github.com/mayurkubavat/svlang) without silent synthesis fallbacks, runs a multi-paradigm checked engine portfolio (bit-level and word-level), ships **eight built-in Formal Apps** (including IEEE 1801 UPF low-power checking), executes JasperGold and VC Formal Tcl scripts natively, includes a Tauri 2 + React desktop workbench, and exposes a verifier-gated Model Context Protocol (MCP) interface for AI verification workflows.

@@ -97,10 +97,10 @@ Depth ranges from 2 to 256 samples. Specify initial conditions in the design.
 The [weekly check](.github/workflows/upstream.yml) proposes updates only to [this fork's main branch](https://github.com/kurochan001/kirimasim-formal/pulls).
 Review the diff and CI before merging. [Original fork point](https://github.com/mayurkubavat/informal/tree/8517a5b2880bf1d5f7178f718ac1c09f40b1144a) · [License](LICENSE) · [Notice](NOTICE)
 
----
+## InFormal
 
 <details>
-<summary><strong>InFormal</strong> — original upstream README, including the Tcl shell, proof engines and desktop workbench</summary>
+<summary>Original upstream README, including the Tcl shell, proof engines and desktop workbench</summary>
 
 # InFormal
 

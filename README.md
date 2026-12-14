@@ -1,12 +1,106 @@
 # kirimasim-formal
 
-This fork adds a bounded SystemVerilog batch command for the kirimasim series. It produces per-property results, distinguishes failed checks from incomplete runs, and leaves the upstream solver implementation intact.
+[![Fork regression](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml?query=branch%3Amain)
+[![Weekly upstream check](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml?query=branch%3Amain)
+[![P1 complete](https://img.shields.io/badge/P1-complete-40556B)](#development-plan)
+[![Rust 1.100.0](https://img.shields.io/badge/Rust-1.100.0-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
+[![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)](#build-and-run)
+[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Build and usage in Japanese](kirima/README.ja.md) · [Example](kirima/reg1.sv) · [Fork development guide (Japanese)](kirima/DEVELOPMENT.ja.md) · [Original fork point](https://github.com/mayurkubavat/informal/tree/8517a5b2880bf1d5f7178f718ac1c09f40b1144a)
+**[日本語](README.ja.md)** · [The kirimasim series](#the-kirimasim-series) · [Development plan](#development-plan) · [Build and run](#build-and-run) · [Results](#reading-the-results) · [Fork guide (日本語)](kirima/DEVELOPMENT.ja.md)
 
-This README was modified for the fork. The original upstream documentation follows.
+kirimasim-formal checks synchronous SystemVerilog RTL and assertions by bounded model checking (BMC).
+This fork adds a batch command to [InFormal](https://github.com/mayurkubavat/informal).
+Give it a design and a sample count. It writes a verdict for each assertion and cover in `report.json`,
+with VCD waveforms for counterexamples and cover hits.
+
+**P1 is complete.** The next target is multi-bit FIFO control. A `BOUNDED_SAFE` result covers only the requested samples.
+
+[![P1 initial integration is complete. P2 covers multi-bit RTL and FIFOs. P3 through P7 are planned.](docs/diagrams/development-progress.svg)](#development-plan)
+
+## The kirimasim series
+
+[![kirimasim-unr uses simulation coverage and calls the two formal checkers. The shared tests can replay counterexamples in kirimasim. The formal repositories sit outside the eleven repositories tracked by kirima-meta.](docs/diagrams/related-repositories.svg)](docs/diagrams/related-repositories.svg)
+
+[**kirima-meta**](https://github.com/kurochan001/kirima-meta/blob/main/manifest.toml) tracks the eleven repositories inside the teal outline.
+The three formal verification repositories below it are maintained separately.
+
+| Repository | Role in verification |
+| --- | --- |
+| **kirimasim-formal** (this fork) | Drives the upstream `informal` shell with svlang and CaDiCaL. The [Rust CLI](crates/informal-cli/src/bin/kirimasim-formal.rs) checks property names, depth and VCD files. |
+| [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) | Checks the same inputs independently with slang and Z3. It embeds traces in JSON. |
+| [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | Runs both checkers, compares each with independent expectations and validates the witness values. |
+| [kirimasim](https://github.com/kurochan001/kirimasim) | Replays counterexamples in four-state simulation and produces coverage for UNR. |
+| [kirimasim-unr](https://github.com/kurochan001/kirimasim-unr) | Searches for inputs that reach missed coverage points and replays them on the original RTL. |
+
+## Development plan
+
+The phases follow the [shared formal specification 0.2 (日本語)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md).
+They track what both checkers can demonstrate together. InFormal also offers engines beyond the bounded CLI.
+
+| Phase | Goal | Status |
+| --- | --- | --- |
+| P1 | Initial integration on an IRQ controller and a one-entry buffer | **Complete** on [pinned revisions](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/versions.json) |
+| P2 | Check signed values, slices, partial writes, parameters and hierarchical labels on 1- and 3-stage FIFOs | **Next** |
+| P3 | Extend array, reset and SVA coverage. Replay traces with arbitrary initial states. | Planned |
+| P4 | Separate the base case and the induction step in k-induction. Check auxiliary invariants. | Planned |
+| P5 | Check IC3/PDR invariants independently before reporting an unbounded proof. | Planned |
+| P6 | Measure time and memory use, reproduce builds on Linux and macOS, and review distribution dependencies. | Planned |
+| P7 | Compare external tools under the same assumptions and reduce disagreements to small examples. | Planned |
+
+**Shared P1 results.** On 2026-12-13, all 42 runs matched expectations across seven cases, three depths and two checkers.
+The [validation record (日本語)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/validation.ja.md) covers 26 checked traces and six counterexamples replayed on both faulty and corrected RTL.
+For example, the IRQ priority bug first fails at sample 2. A two-sample run ends at sample 1 and cannot see that failure.
+
+**Fork regression.** The [main CI run on 2026-12-14](https://github.com/kurochan001/kirimasim-formal/actions/runs/49179240477) passed 39 checks, including [assumption boundaries](kirima/boundaries.py) and the upstream sync tests.
+The next CLI task is to distinguish an impossible initial sample from a path that ends after sample 0.
+Both can currently give `assumption_depth_raw = 0`. See the [handoff (日本語)](HANDOFF.md).
+
+## Build and run
+
+On Linux x86-64, install [Rust 1.100.0](rust-toolchain.toml), a C++17 compiler, Make, Tcl 8.6 development files and Python 3.
+Run these commands from the repository root with a fresh sibling directory for CaDiCaL.
+
+```bash
+set -e
+git clone --depth 1 --branch rel-3.0.1 https://github.com/arminbiere/cadical.git ../cadical
+export INFORMAL_CADICAL_DIR="$(cd ../cadical && pwd)"
+test "$(git -C "$INFORMAL_CADICAL_DIR" rev-parse HEAD)" = c60730422e758ef1cebe7aeddf2dda31c996bf04
+(cd "$INFORMAL_CADICAL_DIR" && ./configure -fPIC && make -j4)
+cargo build --locked --release -p informal-cli
+```
+
+Keep `informal` and `kirimasim-formal` in the same directory.
+Use a trusted, self-contained SV file with one top, `posedge clk` and explicitly labeled top-level properties.
+The argument order is `TOP DEPTH SOURCE.sv NEW_DIR`. The output directory must be new.
+
+```bash
+out=$(mktemp -d)
+target/release/kirimasim-formal reg1 4 kirima/reg1.sv "$out/run"
+cat "$out/run/report.json"
+```
+
+[The one-register example](kirima/reg1.sv) checks samples 0 through 3.
+Both `ap_capture` and `ap_clear` should be `BOUNDED_SAFE`, and `cp_one` should be `COVERED`.
+Depth ranges from 2 to 256 samples. Specify initial conditions in the design.
+
+## Reading the results
+
+| Exit | Result | Meaning |
+| --- | --- | --- |
+| 0 | `BOUNDED_SAFE` or `COVERED` | No assertion failed within the bound and every required cover was reached. |
+| 1 | `FAILED` | Inspect the failing property, its `sample` and the referenced VCD. |
+| 2 | `INCONSISTENT` or invalid input | No legal path spans the requested depth, or the input or goal set is invalid. Earlier counterexamples are retained when available. |
+| 3 | Execution or evidence error | Inspect the logs for a tool error, a mismatched report or missing evidence. |
+| 4 | `INCONCLUSIVE` | A check remains undecided or a required cover was not reached. |
+
+The [weekly check](.github/workflows/upstream.yml) proposes updates only to [this fork's main branch](https://github.com/kurochan001/kirimasim-formal/pulls).
+Review the diff and CI before merging. [Original fork point](https://github.com/mayurkubavat/informal/tree/8517a5b2880bf1d5f7178f718ac1c09f40b1144a) · [License](LICENSE) · [Notice](NOTICE)
 
 ---
+
+<details>
+<summary><strong>InFormal</strong> — original upstream README, including the Tcl shell, proof engines and desktop workbench</summary>
 
 # InFormal
 
@@ -190,3 +284,5 @@ If you use InFormal in academic research, benchmarks, or verification flows, ple
 ## License & Third-Party Tools
 
 Apache-2.0 (`LICENSE`, `NOTICE`). Third-party solver versions, licenses, and build steps are documented in [`docs/third-party.md`](docs/third-party.md) and pinned in [`tools.lock`](tools.lock). See [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
+
+</details>

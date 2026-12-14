@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 245" width="920" height="245" xml:lang="en" role="img" aria-labelledby="title desc">
+  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <title id="title">Development progress</title>
+  <desc id="desc">P1 passed on the pinned revisions. Next is P2, starting with multi-bit FIFO control. P3 through P7 are planned.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#476274"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans CJK JP', 'Yu Gothic', sans-serif; fill: #152a37; }
+    .title { font-weight: 700; font-size: 27px; }
+    .label { font-weight: 650; font-size: 20px; }
+    .main { font-weight: 700; font-size: 24px; }
+    .note { font-size: 16px; fill: #3d5361; }
+    .edge { font-size: 15px; fill: #3d5361; }
+    .strong { font-weight: 650; font-size: 17px; }
+    .teal { fill: #006052; }
+    .blue { fill: #235993; }
+    .line { fill: none; stroke: #476274; stroke-width: 2.4; stroke-linejoin: round; marker-end: url(#arrow); }
+  </style>
+  <rect x="1" y="1" width="918" height="243" rx="15" fill="#fcfdfb" stroke="#cdd8d9" stroke-width="1.5"/>
+  <path d="M27 24v25" stroke="#007d69" fill="none" stroke-width="4"/>
+  <text x="42" y="46" text-anchor="start" class="title">Development progress</text>
+  <text x="890" y="43" text-anchor="end" class="note">2026-12-14</text>
+  <rect x="26" y="69" width="280" height="102" rx="8" fill="#eaf0f2" stroke="#dbe5e8" stroke-width="1"/>
+  <path d="M43 93l5 5 10-12" stroke="#385866" fill="none" stroke-width="3"/>
+  <text x="66" y="99" text-anchor="start" class="label">P1</text>
+  <text x="289" y="98" text-anchor="end" class="strong">Complete</text>
+  <text x="43" y="129" text-anchor="start" class="label">Initial integration</text>
+  <text x="43" y="154" text-anchor="start" class="note">IRQ and one-entry buffer</text>
+  <rect x="320" y="69" width="280" height="102" rx="8" fill="#d9f2eb" stroke="#93c9b9" stroke-width="1"/>
+  <circle cx="344" cy="92" r="6" fill="#007461"/>
+  <text x="360" y="99" text-anchor="start" class="label teal">P2</text>
+  <text x="583" y="98" text-anchor="end" class="strong teal">Next</text>
+  <text x="337" y="129" text-anchor="start" class="label">Multi-bit RTL</text>
+  <text x="337" y="154" text-anchor="start" class="note">1- and 3-stage FIFOs</text>
+  <rect x="614" y="69" width="280" height="102" rx="8" fill="#f5f6f7" stroke="#dce3e6" stroke-width="1"/>
+  <circle cx="638" cy="92" r="5.5" fill="none" stroke="#647784" stroke-width="2"/>
+  <text x="654" y="99" text-anchor="start" class="label">P3–P7</text>
+  <text x="877" y="98" text-anchor="end" class="strong">Planned</text>
+  <text x="631" y="129" text-anchor="start" class="label">Replay and proofs</text>
+  <text x="631" y="154" text-anchor="start" class="note">Scaling and comparisons</text>
+  <text x="28" y="214" text-anchor="start" class="strong">P1 baseline</text>
+  <text x="892" y="214" text-anchor="end" class="strong teal">42/42 runs matched   ·   26 traces checked   ·   6 counterexamples replayed</text>
+</svg>

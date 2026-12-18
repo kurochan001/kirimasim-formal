@@ -636,6 +636,7 @@ pub fn design_from_compiled(compiled: &CompiledDesign, req: &Request) -> Design 
                 properties = crate::rtl_properties(
                     compiled.compilation.trees(),
                     &mut nl,
+                    &req.clocks,
                     0,
                     &[],
                     false,

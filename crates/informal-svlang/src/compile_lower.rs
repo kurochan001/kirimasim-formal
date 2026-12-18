@@ -118,9 +118,9 @@ fn antecedent_cover_expr(expr: &svlang::PropExpr) -> Option<svlang::PropExpr> {
             }
         }
         svlang::PropExpr::Implies(lhs, _) => match lhs.as_ref() {
-            svlang::PropExpr::Seq(s)
-            | svlang::PropExpr::Weak(s)
-            | svlang::PropExpr::Strong(s) => Some(svlang::PropExpr::Seq(s.clone())),
+            svlang::PropExpr::Seq(s) | svlang::PropExpr::Weak(s) | svlang::PropExpr::Strong(s) => {
+                Some(svlang::PropExpr::Seq(s.clone()))
+            }
             _ => None,
         },
         svlang::PropExpr::IfElse {
@@ -159,6 +159,7 @@ fn command_properties(
     comp: &svlang::Compilation,
     design: &svlang::ElaboratedDesign,
     nl: &mut Netlist,
+    clocks: &[(String, u32, u32)],
     properties: &[(String, String)],
     opts: &PropertyOptions,
     cancel: Option<&std::sync::atomic::AtomicBool>,
@@ -200,8 +201,43 @@ fn command_properties(
             })
         })
         .collect();
-    let compiled_vec =
+    let mut compiled_vec =
         nl.compile_external_properties_with_trees(comp.trees(), design, &external, opts);
+    // Fallback multi-clock lowering for command properties rejected solely for inner clocks.
+    {
+        let mut comp_idx = 0usize;
+        for (pi, ((name, _), (arena, b))) in
+            properties.iter().zip(arenas.iter().zip(&bound)).enumerate()
+        {
+            let Ok(prop) = b else { continue };
+            let slot = &mut compiled_vec[comp_idx];
+            comp_idx += 1;
+            let needs_mc = matches!(slot, Err(why) if why.contains("its own clock"));
+            if !needs_mc {
+                continue;
+            }
+            if let Ok(pairs) =
+                nl.lower_external_property_with_trees(comp.trees(), design, arena, prop, false)
+            {
+                let max_id = pairs.iter().map(|(e, _)| e.0 as usize).max().unwrap_or(0);
+                let mut leaves = vec![None; max_id + 1];
+                for (e, v) in pairs {
+                    leaves[e.0 as usize] = Some(v);
+                }
+                if let Ok(check_idx) = crate::sva_multiclk::compile_external_multiclock(
+                    nl,
+                    prop,
+                    name,
+                    &leaves,
+                    clocks,
+                    opts,
+                    10_000 + pi,
+                ) {
+                    *slot = Ok(svlang::netlist::Compiled::Check(check_idx));
+                }
+            }
+        }
+    }
     if opts.precondition_covers {
         let existing: std::collections::HashSet<String> =
             nl.checks.iter().filter_map(|c| c.label.clone()).collect();
@@ -378,16 +414,19 @@ fn cached_source<'a>(
         .as_deref()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn rtl_properties(
     trees: &[svlang::Tree],
     nl: &mut Netlist,
+    clocks: &[(String, u32, u32)],
     skip_cycles: u32,
     clock_skips: &[(String, bool, u32)],
     preconditions: bool,
     witnesses: bool,
 ) -> Vec<RtlProperty> {
     let opts = property_options(skip_cycles, clock_skips, preconditions, witnesses);
-    let outcomes = nl.compile_properties(&opts);
+    let mut outcomes = nl.compile_properties(&opts);
+    crate::sva_multiclk::compile_multiclock_properties(nl, clocks, &opts, &mut outcomes);
     // The source files the properties stand in, read once each.
     let mut sources: std::collections::HashMap<u32, Option<String>> = Default::default();
     nl.properties
@@ -566,6 +605,7 @@ pub(crate) fn model_cancel(
     let mut properties = rtl_properties(
         comp.trees(),
         &mut nl,
+        &req.clocks,
         skip_cycles,
         clock_skips,
         req.precondition_covers,
@@ -619,6 +659,7 @@ pub(crate) fn model_cancel(
             comp,
             design,
             &mut nl,
+            &req.clocks,
             &req.properties,
             &property_options(
                 skip_cycles,

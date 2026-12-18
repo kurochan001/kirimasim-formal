@@ -48,6 +48,11 @@ They track what both checkers can demonstrate together. InFormal also offers eng
 | P6 | Measure time and memory use, reproduce builds on Linux and macOS, and review distribution dependencies. | Planned |
 | P7 | Compare external tools under the same assumptions and reduce disagreements to small examples. | Planned |
 
+**Planned UNR evaluation (F8).** Alongside P2, evaluate [`check_cov`](docs/reference/tcl-commands.md#check_cov-common) in `informal shell` at a pinned fork revision before [U4b and U4c](https://github.com/kurochan001/kirimasim-unr/blob/main/docs/development-priorities.ja.md) start generating goals. The fork CLI continues to run BMC.
+
+1. Hold RTL, initial conditions and assumptions fixed. Compare a run without imports with one using `-import_coverage` for matched simulation hits only. Check that a miss in a second branch on the same line or another instance still gets analyzed.
+2. Compare `-measure` and `-export_unr` results for statements, branches, toggles, conditions, expressions and FSMs. Record revisions, commands, skipped points, dependence on assumptions, reasons for undetermined results, elapsed time and availability of replay inputs and independently checkable certificates. Use kinds that lack evidence for comparison only.
+
 **Shared P1 results.** On 2026-12-13, all 42 runs matched expectations across seven cases, three depths and two checkers.
 The [validation record (日本語)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/validation.ja.md) covers 26 checked traces and six counterexamples replayed on both faulty and corrected RTL.
 For example, the IRQ priority bug first fails at sample 2. A two-sample run ends at sample 1 and cannot see that failure.

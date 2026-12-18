@@ -47,6 +47,11 @@ kirimasim-formal は、同期 RTL に対して SystemVerilog のアサーショ�
 | P6 | 性能とメモリー使用量を測定し、Linux・macOS での再現性と配布条件を確認 | 計画中 |
 | P7 | 外部ツールと仮定や観測点をそろえて比較し、不一致を最小例に縮小 | 計画中 |
 
+**UNR 連携の評価（F8、計画中）。** P2 と並行して、[U4b・U4c](https://github.com/kurochan001/kirimasim-unr/blob/main/docs/development-priorities.ja.md) の目標生成に着手する前に、固定したフォークの `informal shell` で [`check_cov`](docs/reference/tcl-commands.md#check_cov-common) を評価します。追加 CLI は従来どおり BMC を担当します。
+
+1. 同じ RTL・初期条件・仮定で、取り込みなしと、対応を確認した既達点だけを `-import_coverage` で渡す場合を比べます。同じ行の別の分岐や別インスタンスの未達点まで解析を省いていないか調べます。
+2. `-measure` と `-export_unr` の結果を、文・分岐・トグル・条件・式・FSM ごとに照合します。版、コマンド、解析を省いた点、仮定への依存、未決着の理由、所要時間、再生用入力列と独立検査用証明書の有無を記録します。証拠が取れない種類は比較にとどめます。
+
 **P1 の共通試験**では、2026 年 12 月 13 日に、7 条件を 3 種類の深さで両方式にかけ、全 42 件で期待値と一致しました。
 [初期検証の記録](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/validation.ja.md) には、26 件の証拠の検算と、反例 6 件を不具合版と正常版の両方で再生した結果があります。
 

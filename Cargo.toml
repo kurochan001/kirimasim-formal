@@ -14,6 +14,7 @@ members = [
     "engines/bit/swarm",
     "engines/word/wsmt",
     "engines/meta/ext",
+    "engines/meta/pulse",
     "crates/informal-bench",
     "crates/informal-tcl",
     "crates/informal-fpv",
@@ -51,6 +52,7 @@ sha2 = "0.10"
 informal-ir = { path = "engines/core/ir" }
 informal-engine = { path = "engines/core/engine" }
 informal-engines-ext = { path = "engines/meta/ext" }
+informal-pulse = { path = "engines/meta/pulse" }
 informal-bench = { path = "crates/informal-bench" }
 informal-tcl = { path = "crates/informal-tcl" }
 informal-fpv = { path = "crates/informal-fpv" }

@@ -13,8 +13,8 @@ Every RFC is designed to be:
 
 | RFC | Engine(s) | Crate(s) | CLI ID(s) | Target Release | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [RFC-000](RFC-000-svmeta-and-engine-layout.md) | `svmeta/v1` & `engines/` Layout | `informal-{ir,cert,ic3,kind}` | — | `v0.3.0` (Foundation) | Proposed |
-| [RFC-006](RFC-006-pulse.md) | **Pulse** (Online Telemetry Controller) | `informal-pulse` | `pulse` | `v0.3.0` | Proposed |
+| [RFC-000](RFC-000-svmeta-and-engine-layout.md) | `svmeta/v1` & `engines/` Layout | `informal-{ir,cert,ic3,kind}` | — | `v0.3.0` (Foundation) | In Progress (`engines/` + `svmeta/v1` landed) |
+| [RFC-006](RFC-006-pulse.md) | **Pulse** (Online Telemetry Controller) | `informal-pulse` | `pulse` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
 | [RFC-007](RFC-007-cone-ic3-and-taint-slice.md) | **Cone-IC3** & **TaintSlice** | `informal-cone`, `informal-taint` | `cone`, `taint` | `v0.3.0` | Proposed |
 | [RFC-003](RFC-003-diff-repair.md) | **DiffRepair** (Semantic-Diff Inv Seeding) | `informal-repair` | `repair` | `v0.3.0` | Proposed |
 | [RFC-001](RFC-001-orbit-ic3.md) | **Orbit-IC3** (Symmetry-Quotiented IC3) | `informal-orbit` | `orbit` | `v0.4.0` | Proposed |

@@ -56,7 +56,7 @@ Every engine has a single, consistent **3-part identity** across academic papers
 
 | Paper Name | CLI / Bench ID | Crate Name | Target Path | Algorithm & Strengths | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Pulse** | `pulse` | `informal-pulse` | `engines/meta/pulse` | Online progress-telemetry portfolio controller (dynamic worker suspension & core reallocation) | Planned `v0.3.0` ([RFC-006](../docs/rfcs/RFC-006-pulse.md)) |
+| **Pulse** | `pulse` | `informal-pulse` | `engines/meta/pulse` | Online progress-telemetry portfolio controller (dynamic worker suspension & core reallocation) | Implemented (`v0.3.0-dev`, [RFC-006](../docs/rfcs/RFC-006-pulse.md)) |
 | **TaintSlice** | `taint` | `informal-taint` | `engines/meta/taint` | Static forward taint/X-source cone slicer for X-Prop and SPV | Planned `v0.3.0` ([RFC-007](../docs/rfcs/RFC-007-cone-ic3-and-taint-slice.md)) |
 | **DiffRepair** | `repair` | `informal-repair` | `engines/meta/repair` | Semantic-diff invariant repair across RTL commits via canonical SV signal paths | Planned `v0.3.0` ([RFC-003](../docs/rfcs/RFC-003-diff-repair.md)) |
 | **PhaseFold** | `phase` | `informal-phase` | `engines/meta/phase` | Automated symbolic phase splitting (reset/boot/steady-state) & period-$p$ folding | Planned `v0.4.0` ([RFC-004](../docs/rfcs/RFC-004-phase-fold.md)) |

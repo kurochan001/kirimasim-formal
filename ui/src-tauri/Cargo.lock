@@ -1659,6 +1659,7 @@ version = "0.2.1"
 dependencies = [
  "anyhow",
  "informal-ir",
+ "informal-pulse",
  "serde",
  "serde_json",
 ]
@@ -1727,6 +1728,8 @@ name = "informal-ir"
 version = "0.2.1"
 dependencies = [
  "serde",
+ "serde_json",
+ "sha2",
  "thiserror 1.0.69",
 ]
 
@@ -1773,6 +1776,14 @@ dependencies = [
  "informal-ir",
  "informal-svlang",
  "informal-upf",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "informal-pulse"
+version = "0.2.1"
+dependencies = [
  "serde",
  "serde_json",
 ]

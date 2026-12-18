@@ -655,3 +655,73 @@ fn require_cert_keeps_bulky_kind_when_no_compact_invariant_arrives() {
     assert_eq!(verdict(&o), Verdict::Safe);
     assert_eq!(o.winner.as_ref().unwrap().engine, "bulky-kind");
 }
+
+#[test]
+fn pulse_retires_stalled_specialist_and_promotes_delayed_reserve_early() {
+    let launched_bdd = Arc::new(AtomicUsize::new(0));
+    let launched_gla = Arc::new(AtomicUsize::new(0));
+    let concurrent = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+
+    // Wave 0: primary ic3-mt (1 slot) stalls without progress, specialist bdd (1 slot) stalls.
+    // Reserve: gla delayed by 60 s statically, but solves in 15 ms once Pulse promotes it.
+    let sched = vec![
+        ScheduledEngine::immediate(Arc::new(CountingFake {
+            name: "informal-ic3-mt",
+            delay_ms: 5_000,
+            verdict: Verdict::Safe,
+            slots: 1,
+            launched: Arc::new(AtomicUsize::new(0)),
+            concurrent: concurrent.clone(),
+            peak: peak.clone(),
+        })),
+        ScheduledEngine::immediate(Arc::new(CountingFake {
+            name: "informal-bdd",
+            delay_ms: 5_000,
+            verdict: Verdict::Safe,
+            slots: 1,
+            launched: launched_bdd.clone(),
+            concurrent: concurrent.clone(),
+            peak: peak.clone(),
+        })),
+        ScheduledEngine::delayed(
+            Arc::new(CountingFake {
+                name: "informal-gla",
+                delay_ms: 15,
+                verdict: Verdict::Safe,
+                slots: 1,
+                launched: launched_gla.clone(),
+                concurrent,
+                peak,
+            }),
+            Duration::from_secs(60),
+        ),
+    ];
+
+    let policy = informal_pulse::PulsePolicy {
+        tick_ms: 20,
+        mem_budget_mb: None,
+        niche_probe_ms: 40,
+        primary_stall_ms: 80,
+        trace_enabled: true,
+        ..informal_pulse::PulsePolicy::default()
+    };
+    let o = run_scheduled_with_pulse(
+        &sched,
+        &req(),
+        None,
+        None,
+        None,
+        ScheduleConfig::with_slots(2).with_pulse(true),
+        Some(policy),
+    );
+    assert_eq!(verdict(&o), Verdict::Safe);
+    assert_eq!(o.winner.as_ref().unwrap().engine, "informal-gla");
+    assert_eq!(launched_bdd.load(Ordering::SeqCst), 1);
+    assert_eq!(launched_gla.load(Ordering::SeqCst), 1);
+    assert!(
+        o.wall_ms < 2_000,
+        "Pulse should promote reserve well before its 60 s static delay (took {} ms)",
+        o.wall_ms
+    );
+}

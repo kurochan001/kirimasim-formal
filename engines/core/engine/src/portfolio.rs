@@ -9,6 +9,7 @@ use crate::{
     memory, CancelToken, Certificate, CheckRequest, Engine, EngineResult, HubStats, LemmaHub,
     ModelFormat, Progress, RunContext, Verdict,
 };
+use informal_pulse::{PulseAction, PulseController, PulsePolicy};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -101,6 +102,8 @@ pub struct ScheduleConfig {
     /// for AIGER; trace witness for Btor2 UNSAFE) and let sibling engines keep
     /// running if an uncertifiable engine finishes first.
     pub require_cert: bool,
+    /// Enable `Pulse` closed-loop telemetry scheduling (also enabled via `INFORMAL_PULSE=1`).
+    pub pulse: bool,
 }
 
 impl ScheduleConfig {
@@ -110,17 +113,20 @@ impl ScheduleConfig {
         Self {
             max_slots: 0,
             require_cert: false,
+            pulse: false,
         }
     }
 
     /// Core-aware slot budget for the current host. Override with
     /// `INFORMAL_PORTFOLIO_SLOTS=<n>` (`0` = unlimited).
     pub fn default_for_host() -> Self {
+        let pulse = PulsePolicy::env_enabled();
         if let Ok(raw) = std::env::var("INFORMAL_PORTFOLIO_SLOTS") {
             if let Ok(n) = raw.trim().parse::<usize>() {
                 return Self {
                     max_slots: n,
                     require_cert: false,
+                    pulse,
                 };
             }
         }
@@ -133,6 +139,7 @@ impl ScheduleConfig {
         Self {
             max_slots: cap,
             require_cert: false,
+            pulse,
         }
     }
 
@@ -141,12 +148,19 @@ impl ScheduleConfig {
         Self {
             max_slots,
             require_cert: false,
+            pulse: false,
         }
     }
 
     /// Require an externally checkable certificate/witness before accepting a winner.
     pub const fn with_require_cert(mut self, require_cert: bool) -> Self {
         self.require_cert = require_cert;
+        self
+    }
+
+    /// Enable or disable `Pulse` online progress-telemetry scheduling.
+    pub const fn with_pulse(mut self, pulse: bool) -> Self {
+        self.pulse = pulse;
         self
     }
 }
@@ -245,6 +259,20 @@ pub fn run_scheduled(
     hub: Option<Arc<LemmaHub>>,
     cfg: ScheduleConfig,
 ) -> PortfolioOutcome {
+    let pulse_policy = (cfg.pulse || PulsePolicy::env_enabled()).then(PulsePolicy::default);
+    run_scheduled_with_pulse(schedule, req, progress, stop, hub, cfg, pulse_policy)
+}
+
+/// [`run_scheduled`] with an explicit [`PulsePolicy`] (RFC-006).
+pub fn run_scheduled_with_pulse(
+    schedule: &[ScheduledEngine],
+    req: &CheckRequest,
+    progress: Option<mpsc::Sender<Progress>>,
+    stop: Option<&AtomicBool>,
+    hub: Option<Arc<LemmaHub>>,
+    cfg: ScheduleConfig,
+    pulse_policy: Option<PulsePolicy>,
+) -> PortfolioOutcome {
     let start = Instant::now();
     let mut eligible: Vec<(usize, ScheduledEngine)> = schedule
         .iter()
@@ -253,6 +281,16 @@ pub fn run_scheduled(
         .enumerate()
         .collect();
     eligible.sort_by_key(|(idx, s)| (s.delay, *idx));
+
+    let pulse: Option<Mutex<PulseController>> = pulse_policy.map(|policy| {
+        let mut ctrl = PulseController::new(policy);
+        for (_, s) in &eligible {
+            if !s.delay.is_zero() {
+                ctrl.register_reserve(s.engine.name(), s.engine.capabilities().slots());
+            }
+        }
+        Mutex::new(ctrl)
+    });
 
     let active_hub = hub.or_else(|| {
         (LemmaHub::is_enabled() && eligible.len() >= 2).then(|| Arc::new(LemmaHub::new()))
@@ -266,16 +304,26 @@ pub fn run_scheduled(
     let bounds: Mutex<HashMap<String, u32>> = Mutex::default();
     let (tx, rx) = mpsc::channel::<(usize, String, usize, u128, Result<EngineResult, String>)>();
     let tokens: Mutex<Vec<CancelToken>> = Mutex::default();
+    let worker_tokens: Mutex<HashMap<String, CancelToken>> = Mutex::default();
     let finished = AtomicBool::new(false);
 
     let (mut out, mut profile) = std::thread::scope(|s| {
         let bounds_w = &bounds;
+        let pulse_w = &pulse;
         s.spawn(move || {
             for p in prx {
                 if let (Some(b), None) = (p.bound, &p.output) {
                     let mut m = bounds_w.lock().unwrap();
                     let e = m.entry(p.engine.clone()).or_insert(b);
                     *e = (*e).max(b);
+                    if let Some(ctrl) = pulse_w {
+                        ctrl.lock().unwrap().record_progress(
+                            &p.engine,
+                            start.elapsed().as_millis() as u64,
+                            Some(b),
+                            None,
+                        );
+                    }
                 }
                 if let Some(out) = &progress {
                     let _ = out.send(p);
@@ -334,6 +382,19 @@ pub fn run_scheduled(
                 tok.cancel();
             }
             tokens.lock().unwrap().push(tok.clone());
+            worker_tokens
+                .lock()
+                .unwrap()
+                .insert(entry.engine.name().to_string(), tok.clone());
+            if let Some(ctrl) = &pulse {
+                let mut g = ctrl.lock().unwrap();
+                g.remove_reserve(entry.engine.name());
+                g.register_active(
+                    entry.engine.name(),
+                    eng_slots,
+                    start.elapsed().as_millis() as u64,
+                );
+            }
             let (tx, mut ctx, engine) = (tx.clone(), base_ctx.clone(), entry.engine);
             ctx.cancel = tok;
             if let Some(cap) = entry.time_cap {
@@ -356,6 +417,7 @@ pub fn run_scheduled(
             });
         };
 
+        let mut last_pulse_tick = Instant::now();
         loop {
             if stop.is_some_and(|f| f.load(Ordering::SeqCst)) {
                 base_ctx.cancel.cancel();
@@ -369,6 +431,33 @@ pub fn run_scheduled(
             if cancelled || now >= base_ctx.deadline || compact_grace_until.is_some() {
                 pending.clear();
             } else {
+                if let Some(ctrl) = &pulse {
+                    let tick_every = Duration::from_millis(ctrl.lock().unwrap().policy().tick_ms);
+                    if now.duration_since(last_pulse_tick) >= tick_every {
+                        last_pulse_tick = now;
+                        let actions = ctrl
+                            .lock()
+                            .unwrap()
+                            .tick(start.elapsed().as_millis() as u64, cfg.max_slots);
+                        for act in actions {
+                            match act {
+                                PulseAction::Suspend { engine, .. } => {
+                                    if let Some(tok) = worker_tokens.lock().unwrap().get(&engine) {
+                                        tok.cancel();
+                                    }
+                                }
+                                PulseAction::PromoteReserve { engine, .. } => {
+                                    if let Some(pos) =
+                                        pending.iter().position(|(_, e)| e.engine.name() == engine)
+                                    {
+                                        let (slot, entry) = pending.remove(pos).unwrap();
+                                        launch_one(slot, entry, &mut active_slots, &mut in_flight);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let elapsed = start.elapsed();
                 while let Some((_, front)) = pending.front() {
                     let due = elapsed >= front.delay || in_flight == 0;
@@ -406,6 +495,9 @@ pub fn run_scheduled(
                 Ok((slot, name, eng_slots, ms, r)) => {
                     in_flight -= 1;
                     active_slots = active_slots.saturating_sub(eng_slots);
+                    if let Some(ctrl) = &pulse {
+                        ctrl.lock().unwrap().mark_finished(&name);
+                    }
                     let was_cancelled = base_ctx.cancel.is_cancelled();
                     let (outcome, depth) = match &r {
                         Err(_) => (Some(RunOutcome::Error), None),

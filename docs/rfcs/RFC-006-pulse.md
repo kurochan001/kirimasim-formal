@@ -1,6 +1,6 @@
 # RFC-006: `Pulse` — Online Progress-Telemetry Portfolio Controller
 
-- **Status:** Proposed
+- **Status:** Implemented (`v0.3.0-dev`, opt-in via `INFORMAL_PULSE=1` / `ScheduleConfig::with_pulse(true)`)
 - **Target Release:** `v0.3.0`
 - **Crate / Path:** `informal-pulse` (`engines/meta/pulse/`) + integration in `informal-engine`
 - **CLI / Paper ID:** `pulse` (`Pulse`)

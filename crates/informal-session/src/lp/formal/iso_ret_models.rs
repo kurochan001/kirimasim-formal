@@ -18,8 +18,9 @@ use informal_svlang::struct_graph::{
     split_crossing_group_by_cuts, CrossingGroup, ExprOpSummary, NetSegId, StructuralGraph,
 };
 use informal_upf::{
-    endpoint_base_matches, glob, AppliesTo, ClampValue, IsolationStrategy, PowerDomainId,
-    ResolvedPowerIntent, RetentionStrategy, SignalEndpoint, StrategyMatch,
+    endpoint_base_matches, glob, AppliesTo, ClampValue, IsolationStrategy, LevelShifterStrategy,
+    LsRequirement, LsRule, PowerDomainId, PstSat, ResolvedPowerIntent, RetentionStrategy,
+    SignalEndpoint, StrategyMatch,
 };
 
 use super::pa_instrument::{
@@ -66,6 +67,7 @@ pub struct CrossingBoundaryInfo {
     pub width: u32,
     pub corrupt_cond: i64,
     pub divergence_node: Option<u32>,
+    pub ls_divergence_node: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -244,12 +246,14 @@ pub fn build_pa_model_with_skip(
                 em.emit_init(w, sh_id, sh_init);
 
                 let save_cond = dom.ret_save.map(|sv| {
-                    let s1 = em.and1(sv, dom.on);
+                    let mut s1 = em.and1(sv, dom.on);
                     if let Some(bk) = dom.ret_backup_on {
-                        em.and1(s1, bk)
-                    } else {
-                        s1
+                        s1 = em.and1(s1, bk);
                     }
+                    if let Some(sc) = dom.ret_save_cond {
+                        s1 = em.and1(s1, sc);
+                    }
+                    s1
                 });
                 let mut sh_next = match save_cond {
                     Some(sc) => em.ite(w, sc, l.id as i64, sh_id as i64),
@@ -257,19 +261,46 @@ pub fn build_pa_model_with_skip(
                 };
 
                 if !corr_disabled {
+                    let mut sh_corr_terms = Vec::new();
                     if let Some(bk) = dom.ret_backup_on {
                         let bk_off = em.not1(bk);
+                        let bk_off = match dom.post_reset {
+                            Some(pr) => em.and1(pr, bk_off),
+                            None => bk_off,
+                        };
+                        sh_corr_terms.push(bk_off);
+                    }
+                    if let Some(sv) = dom.ret_save {
+                        let off = em.not1(dom.on);
+                        sh_corr_terms.push(em.and1(sv, off));
+                    }
+                    if let (Some(sv), Some(sc)) = (dom.ret_save, dom.ret_save_cond) {
+                        let not_sc = em.not1(sc);
+                        sh_corr_terms.push(em.and1(sv, not_sc));
+                    }
+                    if let Some(hc) = dom.ret_hold_cond {
+                        let off = em.not1(dom.on);
+                        let not_hc = em.not1(hc);
+                        let bad_hold = em.and1(off, not_hc);
+                        let bad_hold = match dom.post_reset {
+                            Some(pr) => em.and1(pr, bad_hold),
+                            None => bad_hold,
+                        };
+                        sh_corr_terms.push(bad_hold);
+                    }
+                    if !sh_corr_terms.is_empty() {
+                        let sh_corrupt = em.any1(&sh_corr_terms);
                         match mode {
                             PaMode::TwoCopy => {
                                 cond_state_corruptions.push(CondDivergence {
                                     node_id: sh_id,
-                                    corrupt_cond: bk_off,
+                                    corrupt_cond: sh_corrupt,
                                     label: format!("ret_bk_{clean}"),
                                 });
                             }
                             PaMode::SingleCopySec => {
                                 let xi = em.alloc_input(w, &format!("informal_lp_retbk_{clean}"));
-                                sh_next = em.ite(w, bk_off, xi as i64, sh_next);
+                                sh_next = em.ite(w, sh_corrupt, xi as i64, sh_next);
                             }
                             PaMode::IsoClampOnly => {}
                         }
@@ -277,7 +308,20 @@ pub fn build_pa_model_with_skip(
                 }
                 em.emit_next(w, sh_id, sh_next);
 
-                let restore_cond = dom.ret_restore.map(|rs| em.and1(rs, dom.on));
+                let restore_cond = dom.ret_restore.map(|rs| {
+                    let r1 = em.and1(rs, dom.on);
+                    if let Some(rc) = dom.ret_restore_cond {
+                        em.and1(r1, rc)
+                    } else {
+                        r1
+                    }
+                });
+                let mut prim_corrupt = dom.state_corrupt;
+                if let (Some(rs), Some(rc)) = (dom.ret_restore, dom.ret_restore_cond) {
+                    let not_rc = em.not1(rc);
+                    let bad_rst = em.and1(rs, not_rc);
+                    prim_corrupt = em.or1(prim_corrupt, bad_rst);
+                }
                 let sec_corrupt = if corr_disabled {
                     None
                 } else {
@@ -285,14 +329,14 @@ pub fn build_pa_model_with_skip(
                         PaMode::TwoCopy => {
                             cond_state_corruptions.push(CondDivergence {
                                 node_id: l.id,
-                                corrupt_cond: dom.state_corrupt,
+                                corrupt_cond: prim_corrupt,
                                 label: format!("ret_prim_{clean}"),
                             });
                             None
                         }
                         PaMode::SingleCopySec => {
                             let xi = em.alloc_input(w, &format!("informal_lp_retp_{clean}"));
-                            Some((dom.state_corrupt, xi as i64))
+                            Some((prim_corrupt, xi as i64))
                         }
                         PaMode::IsoClampOnly => None,
                     }
@@ -342,9 +386,10 @@ pub fn build_pa_model_with_skip(
         }
     }
 
-    // 2. Instrument domain crossings (isolation clamps + boundary corruption).
+    // 2. Instrument domain crossings (isolation clamps, level-shifter checks, and boundary corruption).
     let raw_edges = graph.extract_crossings(&|c| cell_domain[c.0 as usize].map(|d| d.0));
     let groups = graph.group_crossings(&raw_edges);
+    let mut pst_sat = PstSat::build(resolved, informal_upf::DEFAULT_VOLTAGE_TOL_UV);
 
     // Map `(dst_domain, src_raw_node_id) -> boundary_node_ref` for non-constant sources.
     let mut dst_node_subst: HashMap<(PowerDomainId, u32), i64> = HashMap::new();
@@ -370,7 +415,21 @@ pub fn build_pa_model_with_skip(
             let Some(dst_dom) = domain_sig_by_id(&domains, dst_pd).cloned() else {
                 continue;
             };
-            if mode != PaMode::IsoClampOnly && !src_dom.is_corruptible {
+            let src_ss_opt = resolved.primary_ss(src_pd);
+            let dst_ss_opt = resolved.primary_ss(dst_pd);
+            let ls_req = match (src_ss_opt, dst_ss_opt) {
+                (Some(s_ss), Some(d_ss)) if !resolved.same_supply_class(s_ss, d_ss) => {
+                    pst_sat.voltage_relation(s_ss, d_ss, informal_upf::DEFAULT_VOLTAGE_TOL_UV)
+                }
+                _ => LsRequirement::None,
+            };
+            let needs_ls = matches!(
+                ls_req,
+                LsRequirement::HighToLow { .. }
+                    | LsRequirement::LowToHigh { .. }
+                    | LsRequirement::Both { .. }
+            );
+            if mode != PaMode::IsoClampOnly && !src_dom.is_corruptible && !needs_ls {
                 continue;
             }
             if !seen_cross.insert((src_pd, dst_pd, sub.src_base_net, sub.dst_base_net)) {
@@ -405,7 +464,7 @@ pub fn build_pa_model_with_skip(
             // Create a dedicated non-constant boundary carrier when injecting corruption so
             // shared constants (`const 1 1`) or `src_pd` internal readers are never corrupted.
             let (mut boundary_ref, div_node) =
-                if mode == PaMode::IsoClampOnly || cross_corr_disabled {
+                if mode == PaMode::IsoClampOnly || cross_corr_disabled || !src_dom.is_corruptible {
                     (raw_src_ref, None)
                 } else {
                     let carrier = make_carrier_node(&mut em, w, raw_src_ref);
@@ -427,8 +486,10 @@ pub fn build_pa_model_with_skip(
                     }
                 };
 
+            let mut compiled_iso_en: Option<i64> = None;
             if let Some(iso) = iso_strat {
                 if let Some(iso_en) = compile_iso_enable(&mut em, iso, top) {
+                    compiled_iso_en = Some(iso_en);
                     let clamp_val = match iso.clamp_value.unwrap_or(ClampValue::Zero) {
                         ClampValue::Zero => Some(em.const_zero(w)),
                         ClampValue::One => Some(em.const_ones(w)),
@@ -453,6 +514,9 @@ pub fn build_pa_model_with_skip(
                             label: format!("iso_any_{sig_label}"),
                         });
                         boundary_ref = any_node as i64;
+                    } else if mode == PaMode::SingleCopySec {
+                        let xi = em.alloc_input(w, &format!("informal_lp_isoany_{sig_label}"));
+                        boundary_ref = em.ite(w, iso_en, xi as i64, boundary_ref);
                     }
                     if mode != PaMode::IsoClampOnly {
                         if let Some(iso_ss) = resolved.effective_iso_supply(iso) {
@@ -480,6 +544,87 @@ pub fn build_pa_model_with_skip(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            let mut ls_div_node: Option<u32> = None;
+            if needs_ls && mode != PaMode::IsoClampOnly && !cross_corr_disabled {
+                if let (Some(src_ss), Some(dst_ss)) = (src_ss_opt, dst_ss_opt) {
+                    let ls_match = match_ls_for_crossing(graph, resolved, src_pd, dst_pd, &sub);
+                    let mut ls_bad_terms = Vec::new();
+                    let active_both = em.and1(src_dom.on, dst_dom.on);
+                    let unisolated_active = match compiled_iso_en {
+                        Some(ie) => {
+                            let not_ie = em.not1(ie);
+                            em.and1(active_both, not_ie)
+                        }
+                        None => active_both,
+                    };
+                    match ls_match {
+                        StrategyMatch::Suppressed(_) => {}
+                        StrategyMatch::None => {
+                            if let Some(uncov_e) = super::power_expr::ls_uncovered_voltage_expr(
+                                resolved,
+                                src_ss,
+                                dst_ss,
+                                None,
+                                informal_upf::DEFAULT_VOLTAGE_TOL_UV,
+                            ) {
+                                if let Ok(uncov) = compile_bool_expr(&mut em, &uncov_e, "", top) {
+                                    ls_bad_terms.push(em.and1(uncov, unisolated_active));
+                                }
+                            }
+                        }
+                        StrategyMatch::Matched(ls) => {
+                            let rule = ls.rule.or(Some(LsRule::Both));
+                            if let Some(uncov_e) = super::power_expr::ls_uncovered_voltage_expr(
+                                resolved,
+                                src_ss,
+                                dst_ss,
+                                rule,
+                                informal_upf::DEFAULT_VOLTAGE_TOL_UV,
+                            ) {
+                                if let Ok(uncov) =
+                                    compile_bool_expr(&mut em, &uncov_e, &ls.scope, top)
+                                {
+                                    ls_bad_terms.push(em.and1(uncov, unisolated_active));
+                                }
+                            }
+                            if let Some(ls_sup_on_e) =
+                                super::power_expr::ls_supplies_on_expr(resolved, ls)
+                            {
+                                if let Ok(ls_sup_on) =
+                                    compile_bool_expr(&mut em, &ls_sup_on_e, &ls.scope, top)
+                                {
+                                    let ls_sup_off = em.not1(ls_sup_on);
+                                    ls_bad_terms.push(em.and1(ls_sup_off, unisolated_active));
+                                }
+                            }
+                        }
+                    }
+                    if !ls_bad_terms.is_empty() {
+                        let mut ls_corrupt = em.any1(&ls_bad_terms);
+                        if let Some(pr) = src_dom.post_reset {
+                            ls_corrupt = em.and1(pr, ls_corrupt);
+                        }
+                        match mode {
+                            PaMode::TwoCopy => {
+                                let ls_node = make_carrier_node(&mut em, w, boundary_ref);
+                                cond_divergences.push(CondDivergence {
+                                    node_id: ls_node,
+                                    corrupt_cond: ls_corrupt,
+                                    label: format!("ls_{sig_label}"),
+                                });
+                                boundary_ref = ls_node as i64;
+                                ls_div_node = Some(ls_node);
+                            }
+                            PaMode::SingleCopySec => {
+                                let xi = em.alloc_input(w, &format!("informal_lp_ls_{sig_label}"));
+                                boundary_ref = em.ite(w, ls_corrupt, xi as i64, boundary_ref);
+                            }
+                            PaMode::IsoClampOnly => {}
                         }
                     }
                 }
@@ -523,6 +668,7 @@ pub fn build_pa_model_with_skip(
                 width: w,
                 corrupt_cond: src_dom.corrupt,
                 divergence_node: div_node,
+                ls_divergence_node: ls_div_node,
             });
         }
     }
@@ -771,6 +917,66 @@ fn match_iso_for_crossing<'a>(
         }
     }
     resolved.match_isolation_crossing(
+        Some(src_pd),
+        Some(dst_pd),
+        &src_eps,
+        &dst_eps,
+        AppliesTo::Both,
+    )
+}
+
+pub(crate) fn match_ls_for_crossing<'a>(
+    graph: &StructuralGraph,
+    resolved: &'a ResolvedPowerIntent,
+    src_pd: PowerDomainId,
+    dst_pd: PowerDomainId,
+    group: &CrossingGroup,
+) -> StrategyMatch<&'a LevelShifterStrategy> {
+    let src_rngs: Vec<(u32, u32)> = group.src_ranges.iter().map(|r| (r.lo, r.hi)).collect();
+    let dst_rngs: Vec<(u32, u32)> = group.dst_ranges.iter().map(|r| (r.lo, r.hi)).collect();
+    let src_net = graph.net(group.src_base_net);
+    let dst_net = graph.net(group.dst_base_net);
+    let mut src_eps = vec![SignalEndpoint {
+        upf_path: &src_net.upf_path,
+        full_path: &src_net.full_path,
+        esc_upf_path: None,
+        width: src_net.width,
+        packed_bounds: src_net.packed_bounds,
+        ranges: &src_rngs,
+    }];
+    let mut dst_eps = vec![SignalEndpoint {
+        upf_path: &dst_net.upf_path,
+        full_path: &dst_net.full_path,
+        esc_upf_path: None,
+        width: dst_net.width,
+        packed_bounds: dst_net.packed_bounds,
+        ranges: &dst_rngs,
+    }];
+    let bpin_full;
+    if let Some(bp) = group.boundary_pin {
+        let bpin = graph.pin(bp);
+        let cpath = &graph.cell(bpin.cell).path;
+        bpin_full = if cpath.is_empty() {
+            bpin.name.clone()
+        } else {
+            format!("{cpath}.{}", bpin.name)
+        };
+        let is_dst = bpin.cell == group.dst_cell && bpin.cell != group.src_cell;
+        let ep = SignalEndpoint {
+            upf_path: &bpin.upf_path,
+            full_path: &bpin_full,
+            esc_upf_path: None,
+            width: bpin.width,
+            packed_bounds: bpin.packed_bounds,
+            ranges: if is_dst { &dst_rngs } else { &src_rngs },
+        };
+        if is_dst {
+            dst_eps.push(ep);
+        } else {
+            src_eps.push(ep);
+        }
+    }
+    resolved.match_level_shifter_crossing(
         Some(src_pd),
         Some(dst_pd),
         &src_eps,

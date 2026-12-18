@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use informal_upf::{
-    strip_outer_braces, PowerDomainId, PowerSwitchDef, ResolvedPowerIntent, Sense, SimState,
-    SupplySetId,
+    strip_outer_braces, LevelShifterStrategy, LsRule, PowerDomainId, PowerSwitchDef,
+    ResolvedPowerIntent, Sense, SimState, SupplySetId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,8 +169,14 @@ pub struct DomainPowerControls {
     pub iso_active_expr: Option<BoolExpr>,
     /// Retention save-active expression, if domain has an active retention strategy.
     pub ret_save_expr: Option<BoolExpr>,
+    /// Retention save condition (`-save_condition`) required while saving, if specified alongside `-save_signal`.
+    pub ret_save_cond_expr: Option<BoolExpr>,
     /// Retention restore-active expression, if domain has an active retention strategy.
     pub ret_restore_expr: Option<BoolExpr>,
+    /// Retention restore condition (`-restore_condition`) required while restoring, if specified alongside `-restore_signal`.
+    pub ret_restore_cond_expr: Option<BoolExpr>,
+    /// Retention hold condition (`-retention_condition`) required while retaining in powered-off state.
+    pub ret_hold_cond_expr: Option<BoolExpr>,
     /// Retention backup supply ON predicate (`None` = always-on).
     pub ret_backup_on_expr: Option<BoolExpr>,
     /// Isolation supply ON predicate (`None` = always-on).
@@ -245,9 +251,12 @@ fn extract_one_domain(resolved: &ResolvedPowerIntent, pd_id: PowerDomainId) -> D
     }
     let iso_active_expr = BoolExpr::any_of(iso_exprs);
 
-    // 4. Retention save/restore/backup predicates on this domain.
+    // 4. Retention save/restore/condition/backup predicates on this domain.
     let mut save_exprs = Vec::new();
+    let mut save_cond_exprs = Vec::new();
     let mut restore_exprs = Vec::new();
+    let mut restore_cond_exprs = Vec::new();
+    let mut hold_cond_exprs = Vec::new();
     let mut ret_backup_on_expr = None;
     for ret in &resolved.intent.retention_strategies {
         if ret.no_retention {
@@ -260,18 +269,38 @@ fn extract_one_domain(resolved: &ResolvedPowerIntent, pd_id: PowerDomainId) -> D
             let scope = ret.save_scope.as_deref().unwrap_or(&ret.scope);
             let qsig = qualify_in_scope(scope, sig);
             save_exprs.push(BoolExpr::sig_with_sense(&qsig, ret.save_sense));
+            if let Some(ref cond) = ret.save_condition {
+                if let Ok(e) = BoolExpr::parse(cond) {
+                    let cscope = ret.save_cond_scope.as_deref().unwrap_or(&ret.scope);
+                    save_cond_exprs.push(qualify_expr_in_scope(&e, cscope));
+                }
+            }
         } else if let Some(ref cond) = ret.save_condition {
             if let Ok(e) = BoolExpr::parse(cond) {
-                save_exprs.push(e);
+                let cscope = ret.save_cond_scope.as_deref().unwrap_or(&ret.scope);
+                save_exprs.push(qualify_expr_in_scope(&e, cscope));
             }
         }
         if let Some(ref sig) = ret.restore_signal {
             let scope = ret.restore_scope.as_deref().unwrap_or(&ret.scope);
             let qsig = qualify_in_scope(scope, sig);
             restore_exprs.push(BoolExpr::sig_with_sense(&qsig, ret.restore_sense));
+            if let Some(ref cond) = ret.restore_condition {
+                if let Ok(e) = BoolExpr::parse(cond) {
+                    let cscope = ret.restore_cond_scope.as_deref().unwrap_or(&ret.scope);
+                    restore_cond_exprs.push(qualify_expr_in_scope(&e, cscope));
+                }
+            }
         } else if let Some(ref cond) = ret.restore_condition {
             if let Ok(e) = BoolExpr::parse(cond) {
-                restore_exprs.push(e);
+                let cscope = ret.restore_cond_scope.as_deref().unwrap_or(&ret.scope);
+                restore_exprs.push(qualify_expr_in_scope(&e, cscope));
+            }
+        }
+        if let Some(ref cond) = ret.retention_condition {
+            if let Ok(e) = BoolExpr::parse(cond) {
+                let cscope = ret.retention_cond_scope.as_deref().unwrap_or(&ret.scope);
+                hold_cond_exprs.push(qualify_expr_in_scope(&e, cscope));
             }
         }
         if ret_backup_on_expr.is_none() {
@@ -293,7 +322,10 @@ fn extract_one_domain(resolved: &ResolvedPowerIntent, pd_id: PowerDomainId) -> D
         ack_sig,
         iso_active_expr,
         ret_save_expr: BoolExpr::any_of(save_exprs),
+        ret_save_cond_expr: BoolExpr::all_of(save_cond_exprs),
         ret_restore_expr: BoolExpr::any_of(restore_exprs),
+        ret_restore_cond_expr: BoolExpr::all_of(restore_cond_exprs),
+        ret_hold_cond_expr: BoolExpr::all_of(hold_cond_exprs),
         ret_backup_on_expr,
         iso_supply_on_expr,
     }
@@ -345,6 +377,9 @@ fn find_domain_power_switch(
                     return Some(sw);
                 }
             }
+            // Primary power net is resolved and no switch drives it; do not misattribute an
+            // auxiliary switch instantiated in this domain (e.g., retention or shifter rail).
+            return None;
         }
     }
     resolved
@@ -457,6 +492,140 @@ fn qualify_in_scope(scope: &str, sig: &str) -> String {
     } else {
         format!("{sc}/{s}")
     }
+}
+
+fn qualify_expr_in_scope(expr: &BoolExpr, scope: &str) -> BoolExpr {
+    match expr {
+        BoolExpr::ConstBool(b) => BoolExpr::ConstBool(*b),
+        BoolExpr::Lit { val, width } => BoolExpr::Lit {
+            val: *val,
+            width: *width,
+        },
+        BoolExpr::Sig(s) => BoolExpr::Sig(qualify_in_scope(scope, s)),
+        BoolExpr::Not(x) => BoolExpr::Not(Box::new(qualify_expr_in_scope(x, scope))),
+        BoolExpr::And(a, b) => BoolExpr::And(
+            Box::new(qualify_expr_in_scope(a, scope)),
+            Box::new(qualify_expr_in_scope(b, scope)),
+        ),
+        BoolExpr::Or(a, b) => BoolExpr::Or(
+            Box::new(qualify_expr_in_scope(a, scope)),
+            Box::new(qualify_expr_in_scope(b, scope)),
+        ),
+        BoolExpr::Xor(a, b) => BoolExpr::Xor(
+            Box::new(qualify_expr_in_scope(a, scope)),
+            Box::new(qualify_expr_in_scope(b, scope)),
+        ),
+        BoolExpr::Eq(a, b) => BoolExpr::Eq(
+            Box::new(qualify_expr_in_scope(a, scope)),
+            Box::new(qualify_expr_in_scope(b, scope)),
+        ),
+        BoolExpr::Neq(a, b) => BoolExpr::Neq(
+            Box::new(qualify_expr_in_scope(a, scope)),
+            Box::new(qualify_expr_in_scope(b, scope)),
+        ),
+    }
+}
+
+/// Collects `(state_active_expr, (min_uv, max_uv))` for every legal NORMAL power
+/// state declared on `ss_id`.
+fn normal_voltage_states(
+    resolved: &ResolvedPowerIntent,
+    ss_id: SupplySetId,
+) -> Vec<(BoolExpr, (i64, i64))> {
+    let Some(states) = resolved.ss_states.get(ss_id.0 as usize) else {
+        return Vec::new();
+    };
+    let default_on = supply_set_on_expr(resolved, ss_id).unwrap_or(BoolExpr::ConstBool(true));
+    let mut out = Vec::new();
+    for st in states {
+        if st.illegal {
+            continue;
+        }
+        let is_normal = st.simstate.map_or_else(
+            || !st.rail_states.iter().any(|r| r.is_off),
+            |s| s.is_normal(),
+        );
+        if !is_normal {
+            continue;
+        }
+        let power_bounds = st
+            .rail_states
+            .iter()
+            .find(|r| r.function == "power")
+            .or_else(|| st.rail_states.first())
+            .and_then(|r| r.voltage.bounds_uv());
+        let Some(bounds) = power_bounds else {
+            continue;
+        };
+        let state_expr = st
+            .logic_expr
+            .as_deref()
+            .and_then(|raw| BoolExpr::parse(raw).ok())
+            .map(|e| qualify_expr_in_scope(&e, &st.scope))
+            .unwrap_or_else(|| default_on.clone());
+        out.push((state_expr, bounds));
+    }
+    out
+}
+
+/// Computes a boolean predicate characterizing when `src_ss -> dst_ss` experiences
+/// an active voltage-level mismatch (`|V_src - V_dst| > tol_uv`) not covered by
+/// `covered_rule`.
+pub fn ls_uncovered_voltage_expr(
+    resolved: &ResolvedPowerIntent,
+    src_ss: SupplySetId,
+    dst_ss: SupplySetId,
+    covered_rule: Option<LsRule>,
+    tol_uv: i64,
+) -> Option<BoolExpr> {
+    if matches!(covered_rule, Some(LsRule::Both)) {
+        return None;
+    }
+    let src_states = normal_voltage_states(resolved, src_ss);
+    let dst_states = normal_voltage_states(resolved, dst_ss);
+    let mut bad_terms = Vec::new();
+    for (se, (slo, shi)) in &src_states {
+        for (de, (dlo, dhi)) in &dst_states {
+            let is_hl = *shi > *dlo + tol_uv;
+            let is_lh = *dhi > *slo + tol_uv;
+            let uncovered = match covered_rule {
+                None => is_hl || is_lh,
+                Some(LsRule::HighToLow) => is_lh,
+                Some(LsRule::LowToHigh) => is_hl,
+                Some(LsRule::Both) => false,
+            };
+            if uncovered {
+                bad_terms.push(BoolExpr::and(se.clone(), de.clone()));
+            }
+        }
+    }
+    BoolExpr::any_of(bad_terms)
+}
+
+/// Computes a boolean predicate characterizing when a matched level-shifter's
+/// required supply rails (`-input_supply_set`, `-output_supply_set`,
+/// `-internal_supply_set`) are all powered ON. Returns `None` if all supplies
+/// are always-on.
+pub fn ls_supplies_on_expr(
+    resolved: &ResolvedPowerIntent,
+    ls: &LevelShifterStrategy,
+) -> Option<BoolExpr> {
+    let mut reqs = Vec::new();
+    for ss_ref in [
+        ls.input_supply_set.as_deref(),
+        ls.output_supply_set.as_deref(),
+        ls.internal_supply_set.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(ss_id) = resolved.resolve_supply_set(ss_ref, &ls.scope) {
+            if let Some(on_e) = supply_set_on_expr(resolved, ss_id) {
+                reqs.push(on_e);
+            }
+        }
+    }
+    BoolExpr::all_of(reqs)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

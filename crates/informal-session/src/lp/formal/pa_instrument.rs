@@ -182,9 +182,13 @@ pub struct DomainBtorSignals {
     /// State corruption (`corrupt` OR `CORRUPT_STATE_ON_ACTIVITY` trigger).
     pub state_corrupt: i64,
     pub ret_save: Option<i64>,
+    pub ret_save_cond: Option<i64>,
     pub ret_restore: Option<i64>,
+    pub ret_restore_cond: Option<i64>,
+    pub ret_hold_cond: Option<i64>,
     pub ret_backup_on: Option<i64>,
     pub iso_supply_on: Option<i64>,
+    pub post_reset: Option<i64>,
     pub is_corruptible: bool,
 }
 
@@ -250,10 +254,22 @@ pub fn synthesize_domain_signals(
             Some(pr) => em.and1(pr, s),
             None => s,
         });
+        let ret_save_cond = ctrl
+            .ret_save_cond_expr
+            .as_ref()
+            .and_then(|e| compile_bool_expr(em, e, &ctrl.scope, top).ok());
         let ret_restore = raw_ret_restore.map(|r| match post_reset {
             Some(pr) => em.and1(pr, r),
             None => r,
         });
+        let ret_restore_cond = ctrl
+            .ret_restore_cond_expr
+            .as_ref()
+            .and_then(|e| compile_bool_expr(em, e, &ctrl.scope, top).ok());
+        let ret_hold_cond = ctrl
+            .ret_hold_cond_expr
+            .as_ref()
+            .and_then(|e| compile_bool_expr(em, e, &ctrl.scope, top).ok());
         let ret_backup_on = ctrl
             .ret_backup_on_expr
             .as_ref()
@@ -338,9 +354,13 @@ pub fn synthesize_domain_signals(
             corrupt,
             state_corrupt,
             ret_save,
+            ret_save_cond,
             ret_restore,
+            ret_restore_cond,
+            ret_hold_cond,
             ret_backup_on,
             iso_supply_on,
+            post_reset,
             is_corruptible: ctrl.is_corruptible(),
         });
     }

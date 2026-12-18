@@ -79,6 +79,7 @@ impl Session {
             overlay: crate::overlay::OverlayState::default(),
             assumed_from_assert: Vec::new(),
             counter_abstractions: Vec::new(),
+            memory_abstractions: Vec::new(),
             prove_bound: None,
             with_proof_core: false,
             last_lemma_stats: None,

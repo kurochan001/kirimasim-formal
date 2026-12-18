@@ -491,6 +491,9 @@ pub struct Session {
     /// Over-approximate counter jump abstractions (`abstract -counter`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counter_abstractions: Vec<crate::complexity::CounterAbstraction>,
+    /// Sound tracked-address SRAM memory abstractions (`abstract -memory`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory_abstractions: Vec<crate::complexity::MemoryAbstraction>,
     /// Per-run bound cap set during `prove -bound K`.
     #[serde(skip)]
     pub prove_bound: Option<u32>,

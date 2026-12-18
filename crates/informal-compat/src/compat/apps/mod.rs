@@ -119,6 +119,8 @@ pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<V
         &[
             ("-counter", 1),
             ("-threshold", 1),
+            ("-memory", 1),
+            ("-slots", 1),
             ("-init_value", 0),
             ("-clear", 0),
             ("-list", 0),
@@ -127,20 +129,45 @@ pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<V
     )?;
     if a.flag("-clear") {
         s.counter_abstractions.clear();
+        s.memory_abstractions.clear();
         return Ok(().into());
     }
     if a.flag("-list") {
-        let list: Vec<String> = s
+        let mut list: Vec<String> = s
             .counter_abstractions
             .iter()
             .map(|c| c.signal.clone())
             .collect();
+        list.extend(s.memory_abstractions.iter().map(|m| m.signal.clone()));
         return Ok(Value::List(list));
+    }
+    if let Some(sig) = a.val("-memory") {
+        let slots = match a.val("-slots") {
+            Some(v) => v.parse::<usize>().ok().filter(|&k| k >= 1).ok_or_else(|| {
+                format!("abstract -slots: positive integer expected, not `{v}`")
+            })?,
+            None => 1,
+        };
+        let clean = sig.trim().to_string();
+        if let Some(existing) = s
+            .memory_abstractions
+            .iter_mut()
+            .find(|m| m.signal == clean)
+        {
+            existing.tracked_slots = slots;
+        } else {
+            s.memory_abstractions
+                .push(crate::complexity::MemoryAbstraction {
+                    signal: clean.clone(),
+                    tracked_slots: slots,
+                });
+        }
+        return Ok(clean.into());
     }
     let sig = a
         .val("-counter")
         .or_else(|| a.pos.first().map(String::as_str))
-        .ok_or("abstract: expected -counter <signal> [-threshold K], -list, or -clear")?;
+        .ok_or("abstract: expected -counter <signal> [-threshold K], -memory <array> [-slots K], -list, or -clear")?;
     let threshold =
         match a.val("-threshold") {
             Some(v) => Some(v.parse::<u64>().ok().filter(|&k| k >= 1).ok_or_else(|| {
@@ -171,11 +198,23 @@ pub(in crate::compat) fn report_abstractions(
 ) -> Result<Value, String> {
     let a = Args::parse(a, &[("-json", 0)], &[])?;
     if a.flag("-json") {
-        let js =
-            serde_json::to_string_pretty(&s.counter_abstractions).map_err(|e| e.to_string())?;
+        let js = serde_json::to_string_pretty(&serde_json::json!({
+            "counters": &s.counter_abstractions,
+            "memories": &s.memory_abstractions,
+        }))
+        .map_err(|e| e.to_string())?;
         return Ok(js.into());
     }
-    let text = crate::complexity::format_abstractions(&s.counter_abstractions);
+    let mut parts = Vec::new();
+    let ct = crate::complexity::format_abstractions(&s.counter_abstractions);
+    if !ct.is_empty() {
+        parts.push(ct);
+    }
+    let mt = crate::complexity::format_memory_abstractions(&s.memory_abstractions);
+    if !mt.is_empty() {
+        parts.push(mt);
+    }
+    let text = parts.join(", ");
     if !s.dry_run && !text.is_empty() {
         println!("{text}");
     }
@@ -186,6 +225,7 @@ pub(in crate::compat) fn set_abstractions(s: &mut Session, a: &[String]) -> Resu
     let a = Args::parse(a, &[("-clear", 0), ("-off", 0)], &[])?;
     if a.flag("-clear") || a.flag("-off") || a.pos.first().map(String::as_str) == Some("off") {
         s.counter_abstractions.clear();
+        s.memory_abstractions.clear();
         return Ok(().into());
     }
     Ok(crate::complexity::format_abstractions(&s.counter_abstractions).into())

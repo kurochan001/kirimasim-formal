@@ -94,6 +94,40 @@ fn antecedent_cover_expr(expr: &svlang::PropExpr) -> Option<svlang::PropExpr> {
         | svlang::PropExpr::NonOverlappedImplication { lhs, .. } => {
             Some(svlang::PropExpr::Seq(lhs.clone()))
         }
+        svlang::PropExpr::AcceptOn {
+            sync,
+            reject,
+            cond,
+            prop,
+        } => {
+            if let Some(inner_cov) = antecedent_cover_expr(prop) {
+                Some(svlang::PropExpr::AcceptOn {
+                    sync: *sync,
+                    reject: true,
+                    cond: *cond,
+                    prop: Box::new(inner_cov),
+                })
+            } else if !*reject {
+                // IEEE 1800-2023 §16.14.8: an `accept_on`/`sync_accept_on` property is vacuous
+                // when its abort condition always holds before any attempt can be checked.
+                Some(svlang::PropExpr::Not(Box::new(svlang::PropExpr::Seq(
+                    svlang::SeqExpr::Bool(*cond),
+                ))))
+            } else {
+                None
+            }
+        }
+        svlang::PropExpr::Implies(lhs, _) => match lhs.as_ref() {
+            svlang::PropExpr::Seq(s)
+            | svlang::PropExpr::Weak(s)
+            | svlang::PropExpr::Strong(s) => Some(svlang::PropExpr::Seq(s.clone())),
+            _ => None,
+        },
+        svlang::PropExpr::IfElse {
+            cond,
+            else_prop: None,
+            ..
+        } => Some(svlang::PropExpr::Seq(svlang::SeqExpr::Bool(*cond))),
         svlang::PropExpr::Clocked { clock, prop } => Some(svlang::PropExpr::Clocked {
             clock: clock.clone(),
             prop: Box::new(antecedent_cover_expr(prop)?),
@@ -528,6 +562,7 @@ pub(crate) fn model_cancel(
     if cancelled() {
         return Err(vec!["cancelled".into()]);
     }
+    crate::ieee_extra::procedural_checker_enables(comp, design, &mut nl).map_err(|e| vec![e])?;
     let mut properties = rtl_properties(
         comp.trees(),
         &mut nl,

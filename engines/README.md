@@ -22,20 +22,20 @@ Every engine has a single, consistent **3-part identity** across academic papers
 
 | Component | Target Path | Crate Name | Role | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| Model IR & Metadata | `engines/core/ir` | `informal-ir` | AIGER / Btor2 IR, structural features, `svmeta/v1` RTL-metadata sidecar | Implemented (migrating from `crates/informal-ir`) |
-| AIG & Structural Prep | `engines/core/aig` | `informal-aig` | COI, rewrite, FRAIG, `scorr`, temporal decomposition, clock folding, L2S | Implemented (migrating from `crates/informal-aig`) |
-| SAT & Proof Tracing | `engines/core/sat` | `informal-sat` | SAT trait, pure-Rust `Mini` CDCL, CaDiCaL C-FFI, Craig interpolator | Implemented (migrating from `crates/informal-sat`) |
-| TCB & Certificates | `engines/core/cert` | `informal-cert` | Un-preprocessed invariant/k-ind/CEX checker + Certifaiger / `aigsim` / `BtorSim` export | Implemented in `crates/informal-bmc` (splitting per [RFC-000](../docs/rfcs/RFC-000-svmeta-and-engine-layout.md)) |
-| Engine Trait & Hub | `engines/core/engine` | `informal-engine` | `Engine` trait, `LemmaHub`, portfolio orchestration, `--isolate` JSON-line protocol | Implemented (migrating from `crates/informal-engine`) |
+| Model IR & Metadata | `engines/core/ir` | `informal-ir` | AIGER / Btor2 IR, structural features, `svmeta/v1` RTL-metadata sidecar | Implemented |
+| AIG & Structural Prep | `engines/core/aig` | `informal-aig` | COI, rewrite, FRAIG, `scorr`, temporal decomposition, clock folding, L2S | Implemented |
+| SAT & Proof Tracing | `engines/core/sat` | `informal-sat` | SAT trait, pure-Rust `Mini` CDCL, CaDiCaL C-FFI, Craig interpolator | Implemented |
+| TCB & Certificates | `engines/core/cert` | `informal-cert` | Un-preprocessed invariant/k-ind/CEX checker + Certifaiger / `aigsim` / `BtorSim` export | Implemented in `engines/bit/bmc` (splitting per [RFC-000](../docs/rfcs/RFC-000-svmeta-and-engine-layout.md)) |
+| Engine Trait & Hub | `engines/core/engine` | `informal-engine` | `Engine` trait, `LemmaHub`, portfolio orchestration, `--isolate` JSON-line protocol | Implemented |
 
 ### Bit-Level Engines (`engines/bit/`)
 
 | Paper Name | CLI / Bench ID | Crate Name | Target Path | Algorithm & Strengths | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **BMC** / **BMC-S** | `bmc`, `bmc-s10`, `bmc-s65` | `informal-bmc` | `engines/bit/bmc` | Incremental & strided CDCL unrolling; shallow and deep falsification / covers | Implemented |
-| **kInd** / **kInd+** | `kind`, `kind-inv` | `informal-kind` | `engines/bit/kind` | $k$-induction with stutter-collapsed `k=1` certs & Houdini/IC3 strengthening | Implemented (in `crates/informal-bmc`) |
-| **IC3** / **IC3-MT** | `ic3`, `ic3-mt` | `informal-ic3` | `engines/bit/ic3` | Single- & multi-threaded IC3/PDR with EXCTG, Bloom subsumption, `LemmaHub` | Implemented (core in `crates/informal-bmc`) |
-| **GLA** / **IC3-INN** | `gla`, `ic3-inn` | `informal-gla` | `engines/bit/gla` | Gate-Level Abstraction CEGAR & internal-signal IC3 with circuit invariants | Implemented (in `crates/informal-ic3`) |
+| **kInd** / **kInd+** | `kind`, `kind-inv` | `informal-kind` | `engines/bit/kind` | $k$-induction with stutter-collapsed `k=1` certs & Houdini/IC3 strengthening | Implemented (in `engines/bit/bmc`) |
+| **IC3** / **IC3-MT** | `ic3`, `ic3-mt` | `informal-ic3` | `engines/bit/ic3` | Single- & multi-threaded IC3/PDR with EXCTG, Bloom subsumption, `LemmaHub` | Implemented (core in `engines/bit/bmc`, GLA/INN in `engines/bit/ic3`) |
+| **GLA** / **IC3-INN** | `gla`, `ic3-inn` | `informal-gla` | `engines/bit/gla` | Gate-Level Abstraction CEGAR & internal-signal IC3 with circuit invariants | Implemented (in `engines/bit/ic3`) |
 | **IMC** | `imc` | `informal-imc` | `engines/bit/imc` | Native Craig interpolation backed by CaDiCaL proof tracing | Implemented |
 | **FCAR** / **BCAR** | `fcar`, `bcar` | `informal-car` | `engines/bit/car` | Forward and Backward Complementary Approximate Reachability | Implemented |
 | **BDD** | `bdd` | `informal-bdd` | `engines/bit/bdd` | Zero-dependency pure-Rust complemented-edge ROBDD exact reachability | Implemented |

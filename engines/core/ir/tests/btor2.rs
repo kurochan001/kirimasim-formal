@@ -2,7 +2,7 @@ use informal_ir::{parse, print, Features, Op};
 use std::path::PathBuf;
 
 fn models_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/models")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tests/models")
 }
 
 #[test]

@@ -1536,7 +1536,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("informal-cert-unit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/models/delay_safe.aag");
+            .join("../../../tests/models/delay_safe.aag");
         let cert = Certificate::KInduction {
             k: 3,
             clauses: vec![],
@@ -1631,6 +1631,8 @@ mod tests {
             .parent()
             .unwrap()
             .parent()
+            .unwrap()
+            .parent()
             .unwrap();
         let sim = root.join("tools/btor2tools/build/bin/btorsim");
         if !sim.is_file() {
@@ -1717,6 +1719,8 @@ mod tests {
     #[test]
     fn btor2_witness_confirms_repo_counter_model() {
         let model_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
             .parent()
             .unwrap()
             .parent()

@@ -662,7 +662,7 @@ mod tests {
         if informal_sat::Cadical::signature().is_none() {
             return;
         }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/models");
         let liv = std::fs::read_to_string(root.join("liveness.btor2")).unwrap();
         let r_bad = run_btor2("repo-liv", &liv);
         assert!(matches!(r_bad.verdict, Verdict::Unsafe { .. }), "{r_bad:?}");

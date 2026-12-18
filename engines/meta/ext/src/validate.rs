@@ -562,7 +562,7 @@ mod tests {
     use std::time::Duration;
 
     fn models() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/models")
     }
 
     #[test]
@@ -658,7 +658,7 @@ safe = '(?m)^UNSAT$'
             informal_engine::tool_missing("ric3 binary not on PATH");
             return;
         }
-        let cfg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/engines.toml");
+        let cfg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config/engines.toml");
         let engines = crate::load(&cfg).unwrap();
         let ric3 = engines
             .iter()

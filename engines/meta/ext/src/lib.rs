@@ -396,7 +396,7 @@ fn stage_bytes(bytes: &[u8]) -> Option<Staged> {
 /// Used automatically by [`load_or_default`] when `informal` is invoked outside the
 /// repository root (e.g., from a Bazel sandbox, CI workspace, or installed binary) and
 /// neither `--engines` nor `$INFORMAL_ENGINES` nor a local/user config file is present.
-pub const DEFAULT_ENGINES_TOML: &str = include_str!("../../../config/engines.toml");
+pub const DEFAULT_ENGINES_TOML: &str = include_str!("../../../../config/engines.toml");
 
 pub fn load(path: &Path) -> anyhow::Result<Vec<Arc<dyn Engine>>> {
     let text =

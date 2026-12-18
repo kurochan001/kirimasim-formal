@@ -147,7 +147,7 @@ fn reports_a_missing_binary() {
 
 #[test]
 fn shipped_config_parses() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/engines.toml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config/engines.toml");
     let engines = load(&path).unwrap();
     assert!(engines.len() >= 4);
     let by = |name: &str| {
@@ -180,7 +180,7 @@ fn shipped_config_parses() {
 }
 
 fn models() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/models")
 }
 
 /// A fake engine that prints a hand-written AIGER witness for the 2-bit
@@ -314,7 +314,7 @@ fn abc_checks_btor2_models_including_expr_init() {
         return;
     };
     let cfg_text = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/engines.toml"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../config/engines.toml"),
     )
     .unwrap()
     .replace("program = \"abc\"", &format!("program = \"{prog}\""));

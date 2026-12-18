@@ -58,7 +58,7 @@ mod tests {
             informal_engine::tool_missing("needs Bitwuzla");
             return;
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/models");
         let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
         assert_eq!(
             check(&read("counter.btor2"), 20),

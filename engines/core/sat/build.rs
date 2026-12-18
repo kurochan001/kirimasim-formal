@@ -62,7 +62,7 @@ fn main() {
     let tools = std::env::var_os("INFORMAL_TOOLS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools");
+            let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tools");
             if local.is_dir() {
                 local
             } else {

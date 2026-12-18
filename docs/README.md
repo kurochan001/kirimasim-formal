@@ -70,10 +70,11 @@ Self-contained, gate-tested RTL + Tcl + spec designs documented in [Hands-On Lab
 
 ---
 
-## Deep Dives & Internals
+## Deep Dives, Engine RFCs & Internals
 
-Existing design specifications, research notes, and developer references kept at stable paths:
+Existing design specifications, next-generation engine RFCs, research notes, and developer references kept at stable paths:
 
+- **Engine Suite & Next-Gen RFCs:** [Engine RFCs & Roadmap](rfcs/README.md) · [RFC-000 `svmeta/v1` & Layout](rfcs/RFC-000-svmeta-and-engine-layout.md) · [RFC-001 `Orbit-IC3`](rfcs/RFC-001-orbit-ic3.md) · [RFC-002 `Split-IC3`](rfcs/RFC-002-split-ic3.md) · [RFC-003 `DiffRepair`](rfcs/RFC-003-diff-repair.md) · [RFC-004 `PhaseFold`](rfcs/RFC-004-phase-fold.md) · [RFC-005 `IC3-Sim`](rfcs/RFC-005-ic3-sim.md) · [RFC-006 `Pulse`](rfcs/RFC-006-pulse.md) · [RFC-007 `Cone-IC3` & `TaintSlice`](rfcs/RFC-007-cone-ic3-and-taint-slice.md) · [RFC-008 `HotCut` & `PolySEC`](rfcs/RFC-008-hotcut-and-polysec.md) · [Engines Catalog](https://github.com/mayurkubavat/informal/blob/main/engines/README.md) · [Benchmarking Protocol](https://github.com/mayurkubavat/informal/blob/main/engines/BENCHMARKING.md)
 - **Core subsystem deep dives:** [FPV Shell](fpv-shell.md) · [AI Interface](ai-interface.md) · [Engines](engines.md) · [Vacuity](vacuity.md) · [Certificates](certificates.md) · [Third-Party Tools](third-party.md)
 - **Desktop UI internals:** [Ask Mode](ui/ask-mode.md) · [Stop & Progress Contract](ui/stop-progress.md) · [Trace Format](ui/trace-format.md) · [UI Testing](ui/testing.md) · [EDA GUI References](ui/eda-gui-references.md)
 - **Architecture & research logs:** [Design Decisions](decisions.md) · [IC3 Research](ic3-research.md) · [Engine Comparisons](compare.md) · [Vendor Script Tally](vendor-script-tally.md) · [Literature Notes](literature-2026-11.md) · [Research Prompt Decisions](research-prompt-decisions.md) · [Contributing](https://github.com/mayurkubavat/informal/blob/main/CONTRIBUTING.md)

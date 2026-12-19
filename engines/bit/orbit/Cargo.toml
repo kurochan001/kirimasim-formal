@@ -1,0 +1,15 @@
+[package]
+name = "informal-orbit"
+description = "Symmetry-quotiented / orbit-projecting IC3 over exact AIG automorphisms (RFC-001)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+informal-aig.workspace = true
+informal-bmc.workspace = true
+informal-engine.workspace = true
+informal-ir.workspace = true
+informal-sat.workspace = true
+serde.workspace = true

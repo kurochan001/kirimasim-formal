@@ -17,9 +17,9 @@ Every RFC is designed to be:
 | [RFC-006](RFC-006-pulse.md) | **Pulse** (Online Telemetry Controller) | `informal-pulse` | `pulse` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
 | [RFC-007](RFC-007-cone-ic3-and-taint-slice.md) | **Cone-IC3** & **TaintSlice** | `informal-cone`, `informal-taint` | `cone`, `taint` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
 | [RFC-003](RFC-003-diff-repair.md) | **DiffRepair** (Semantic-Diff Inv Seeding) | `informal-repair` | `repair` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
-| [RFC-001](RFC-001-orbit-ic3.md) | **Orbit-IC3** (Symmetry-Quotiented IC3) | `informal-orbit` | `orbit` | `v0.4.0` | Proposed |
-| [RFC-005](RFC-005-ic3-sim.md) | **IC3-Sim** (Bidirectional $R_{\text{sim}}$ Co-Loop) | `informal-swarm` | `ic3-sim` | `v0.4.0` | Proposed |
-| [RFC-004](RFC-004-phase-fold.md) | **PhaseFold** (Phase Split & Period-$p$ Fold) | `informal-phase` | `phase` | `v0.4.0` | Proposed |
+| [RFC-001](RFC-001-orbit-ic3.md) | **Orbit-IC3** (Symmetry-Quotiented IC3) | `informal-orbit` | `orbit` | `v0.4.0` | Implemented (`v0.4.0-dev`) |
+| [RFC-005](RFC-005-ic3-sim.md) | **IC3-Sim** (Bidirectional $R_{\text{sim}}$ Co-Loop) | `informal-swarm` | `ic3-sim` | `v0.4.0` | Implemented (`v0.4.0-dev`) |
+| [RFC-004](RFC-004-phase-fold.md) | **PhaseFold** (Phase Split & Period-$p$ Fold) | `informal-phase` | `phase` | `v0.4.0` | Implemented (`v0.4.0-dev`) |
 | [RFC-002](RFC-002-split-ic3.md) | **Split-IC3** (Control-Bit / Word-Datapath IC3) | `informal-split` | `split` | `v0.5.0` | Proposed |
 | [RFC-008](RFC-008-hotcut-and-polysec.md) | **HotCut** (CEGIS/CEX Cluster) & **PolySEC** | `informal-hotcut`, `informal-polysec` | `hotcut`, `polysec` | `v0.5.0` | Proposed |
 

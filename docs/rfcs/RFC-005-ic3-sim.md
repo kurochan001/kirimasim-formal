@@ -1,6 +1,6 @@
 # RFC-005: `IC3-Sim` — Bidirectional $R_{\text{sim}}$ Co-Loop (Sim-Fuzzing ↔ IC3)
 
-- **Status:** Proposed
+- **Status:** Implemented (`v0.4.0-dev`, `engines/bit/swarm/src/rsim.rs`)
 - **Target Release:** `v0.4.0`
 - **Crate / Path:** `informal-swarm` (`engines/bit/swarm/`) + hooks in `informal-ic3`
 - **CLI / Paper ID:** `ic3-sim` (`IC3-Sim`)

@@ -1,6 +1,6 @@
 # RFC-001: `Orbit-IC3` — Symmetry-Quotiented / Orbit-Projecting IC3
 
-- **Status:** Proposed
+- **Status:** Implemented (`v0.4.0-dev`, `engines/bit/orbit/`)
 - **Target Release:** `v0.4.0`
 - **Crate / Path:** `informal-orbit` (`engines/bit/orbit/`)
 - **CLI / Paper ID:** `orbit` (`Orbit-IC3`)

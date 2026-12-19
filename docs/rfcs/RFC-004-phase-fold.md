@@ -1,6 +1,6 @@
 # RFC-004: `PhaseFold` — Automated Symbolic Phase Splitting & Period-$p$ Folding
 
-- **Status:** Proposed
+- **Status:** Implemented (`v0.4.0-dev`, `engines/meta/phase/`)
 - **Target Release:** `v0.4.0`
 - **Crate / Path:** `informal-phase` (`engines/meta/phase/`)
 - **CLI / Paper ID:** `phase` (`PhaseFold`)

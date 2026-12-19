@@ -907,6 +907,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-orbit"
+version = "0.2.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
+name = "informal-phase"
+version = "0.2.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-pulse"
 version = "0.2.1"
 dependencies = [
@@ -975,6 +998,7 @@ dependencies = [
  "informal-bmc",
  "informal-engine",
  "informal-sat",
+ "serde",
 ]
 
 [[package]]

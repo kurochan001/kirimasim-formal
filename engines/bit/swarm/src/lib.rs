@@ -6,7 +6,12 @@
 //! `Safe`; every `Unsafe` hit is independently replayed and certified via
 //! [`informal_bmc::unsafe_certified`].
 
+pub mod rsim;
 pub mod swarm;
+
+pub use rsim::{
+    frontier_guided_search, solve_ic3_sim, Ic3SimConfig, Ic3SimOutcome, RSimBank, RSimStats,
+};
 
 use informal_bmc::{prepare_ctx, result, unknown, unsafe_certified, FORMATS};
 use informal_engine::{

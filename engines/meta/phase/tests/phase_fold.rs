@@ -1,0 +1,105 @@
+use informal_aig::{neg, Aig, Init, TRUE};
+use informal_engine::{RunContext, Verdict};
+use informal_phase::{
+    detect_monotone_latches, find_completion_depth, solve_period_p, solve_phase_split,
+    PhaseSplitConfig,
+};
+use informal_sat::{Mini, Sat};
+use std::time::Duration;
+
+/// Build a design with a 4-cycle shift-register boot sequence (`b0 -> b1 -> b2 -> init_done`)
+/// where `init_done` is monotone absorbing (`0 -> 1` at cycle 4) and steady-state logic
+/// toggles a one-hot pair `(s0, s1)` once `init_done == 1`.
+fn build_boot_init_design() -> Aig {
+    let mut g = Aig::new();
+    let en = g.input();
+
+    let b0 = g.latch(Init::Zero);
+    let b1 = g.latch(Init::Zero);
+    let b2 = g.latch(Init::Zero);
+    let init_done = g.latch(Init::Zero);
+    g.set_next(b0, TRUE);
+    g.set_next(b1, b0);
+    g.set_next(b2, b1);
+    let done_n = g.or(init_done, b2);
+    g.set_next(init_done, done_n);
+
+    // Steady-state one-hot FSM `(s0, s1)` held at `(1, 0)` during boot, toggling after `init_done`.
+    let s0 = g.latch(Init::One);
+    let s1 = g.latch(Init::Zero);
+    let active_en = g.and(init_done, en);
+    let s0_n = g.ite(active_en, s1, s0);
+    let s1_n = g.ite(active_en, s0, s1);
+    g.set_next(s0, s0_n);
+    g.set_next(s1, s1_n);
+
+    g.bads = vec![g.and(s0, s1)];
+    g
+}
+
+/// Build a period-3 rotating phase ring `(p0, p1, p2)` starting at `(1, 0, 0)`
+/// (`p0 -> p1 -> p2 -> p0`), where bad fires if `p0 & p1` or `p1 & p2` or `p0 & p2`.
+fn build_period3_ring() -> Aig {
+    let mut g = Aig::new();
+    let p0 = g.latch(Init::One);
+    let p1 = g.latch(Init::Zero);
+    let p2 = g.latch(Init::Zero);
+
+    // Rotate every cycle: p0' = p2, p1' = p0, p2' = p1 (exact period 3!).
+    g.set_next(p0, p2);
+    g.set_next(p1, p0);
+    g.set_next(p2, p1);
+
+    let b01 = g.and(p0, p1);
+    let b12 = g.and(p1, p2);
+    let b02 = g.and(p0, p2);
+    let b012 = g.or(b01, b12);
+    let any_bad = g.or(b012, b02);
+    g.bads = vec![any_bad];
+    g
+}
+
+#[test]
+fn phase_split_detects_monotone_boot_and_certifies_steady_state() {
+    let g = build_boot_init_design();
+    let sat = || Box::new(Mini::default()) as Box<dyn Sat>;
+    let ctx = RunContext::new(Duration::from_secs(15));
+
+    let monos = detect_monotone_latches(&g, &sat);
+    assert!(
+        monos.iter().any(|m| m.latch_idx == 3),
+        "init_done (latch 3) must be detected as monotone absorbing: {monos:?}"
+    );
+    assert_eq!(find_completion_depth(&g, 3, 10, &sat), Some(4));
+
+    let out = solve_phase_split(&g, &PhaseSplitConfig::default(), sat, &ctx);
+    assert_eq!(out.verdict, Verdict::Safe);
+    assert!(out.stats.phase0_depth.is_some());
+    assert!(out.stats.steady_invariant_clauses >= 1);
+}
+
+#[test]
+fn period3_folding_proves_and_verifies_unfolded_3step_invariant() {
+    let g = build_period3_ring();
+    let sat = || Box::new(Mini::default()) as Box<dyn Sat>;
+    let ctx = RunContext::new(Duration::from_secs(15));
+
+    let out = solve_period_p(&g, 3, sat, &ctx);
+    assert_eq!(out.verdict, Verdict::Safe);
+    assert_eq!(out.period, 3);
+    assert!(out.invariant_clauses >= 1);
+}
+
+#[test]
+fn period3_folding_catches_substep_bug_and_replays_exact_depth() {
+    let mut g = build_period3_ring();
+    // Make substep 2 (p2 == 1) bad -> reachable at unfolded depth 2!
+    let p2 = g.latches[2].lit;
+    let p0 = g.latches[0].lit;
+    g.bads = vec![g.and(p2, neg(p0))];
+
+    let sat = || Box::new(Mini::default()) as Box<dyn Sat>;
+    let ctx = RunContext::new(Duration::from_secs(15));
+    let out = solve_period_p(&g, 3, sat, &ctx);
+    assert_eq!(out.verdict, Verdict::Unsafe { depth: Some(2) });
+}

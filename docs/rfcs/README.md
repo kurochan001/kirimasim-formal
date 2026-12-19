@@ -20,8 +20,8 @@ Every RFC is designed to be:
 | [RFC-001](RFC-001-orbit-ic3.md) | **Orbit-IC3** (Symmetry-Quotiented IC3) | `informal-orbit` | `orbit` | `v0.4.0` | Implemented (`v0.4.0-dev`) |
 | [RFC-005](RFC-005-ic3-sim.md) | **IC3-Sim** (Bidirectional $R_{\text{sim}}$ Co-Loop) | `informal-swarm` | `ic3-sim` | `v0.4.0` | Implemented (`v0.4.0-dev`) |
 | [RFC-004](RFC-004-phase-fold.md) | **PhaseFold** (Phase Split & Period-$p$ Fold) | `informal-phase` | `phase` | `v0.4.0` | Implemented (`v0.4.0-dev`) |
-| [RFC-002](RFC-002-split-ic3.md) | **Split-IC3** (Control-Bit / Word-Datapath IC3) | `informal-split` | `split` | `v0.5.0` | Proposed |
-| [RFC-008](RFC-008-hotcut-and-polysec.md) | **HotCut** (CEGIS/CEX Cluster) & **PolySEC** | `informal-hotcut`, `informal-polysec` | `hotcut`, `polysec` | `v0.5.0` | Proposed |
+| [RFC-002](RFC-002-split-ic3.md) | **Split-IC3** (Control-Bit / Word-Datapath IC3) | `informal-split` | `split` | `v0.5.0` | Implemented (`v0.5.0-dev`) |
+| [RFC-008](RFC-008-hotcut-and-polysec.md) | **HotCut** (CEGIS/CEX Cluster) & **PolySEC** | `informal-hotcut`, `informal-polysec` | `hotcut`, `polysec` | `v0.5.0` | Implemented (`v0.5.0-dev`) |
 
 ---
 

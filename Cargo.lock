@@ -809,6 +809,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-hotcut"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-hwmcc"
 version = "0.2.1"
 dependencies = [
@@ -930,6 +943,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-polysec"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-ir",
+ "serde",
+]
+
+[[package]]
 name = "informal-pulse"
 version = "0.2.1"
 dependencies = [
@@ -974,6 +997,19 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "informal-split"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
 ]
 
 [[package]]

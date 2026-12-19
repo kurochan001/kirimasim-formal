@@ -1,0 +1,258 @@
+//! Diverse CEX clustering for environment debugging: samples multiple
+//! distinct counterexample traces at the shortest failure depth and extracts
+//! the minimal common interface violation as advisory `assume` proposals.
+
+use anyhow::Result;
+use informal_aig::{var, Aig};
+use informal_bmc::certify::{self, Trace};
+use informal_bmc::unroll::Unroll;
+use informal_sat::{Answer, Sat};
+use serde::Serialize;
+
+/// A candidate missing environment `assume` proposed by diverse CEX clustering.
+/// Proposals are strictly advisory and never auto-applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProposedAssume {
+    /// Human-readable SVA-like assumption (`!illegal_op`, `!(valid && !ready)`).
+    pub expression: String,
+    /// Number of sampled diverse CEX traces exhibiting the forbidden event.
+    pub support_count: usize,
+    /// Total number of diverse CEX traces sampled.
+    pub total_cex: usize,
+    /// Number of primary inputs referenced by this proposal (`1` or `2`).
+    pub arity: usize,
+    /// Primary input indices (`Aig::inputs` indices) involved.
+    pub input_indices: Vec<usize>,
+}
+
+/// Output of [`cluster_diverse_cex`].
+#[derive(Debug, Clone, Serialize)]
+pub struct CexClusterReport {
+    pub cex_depth: Option<usize>,
+    pub sampled_cex: usize,
+    pub proposals: Vec<ProposedAssume>,
+    /// Always `false`: proposals require explicit user/policy approval.
+    pub auto_applied: bool,
+}
+
+/// Sample up to `max_samples` distinct counterexample traces at the shortest
+/// reachable failure depth `<= max_depth`, independently replay-verify each
+/// trace, and rank common interface violations across all sampled CEXs.
+pub fn cluster_diverse_cex<F>(
+    g: &Aig,
+    max_depth: usize,
+    max_samples: usize,
+    make_sat: F,
+) -> Result<(CexClusterReport, Vec<Trace>)>
+where
+    F: Fn() -> Box<dyn Sat> + Copy + Sync + 'static,
+{
+    if g.bads.is_empty() || max_samples == 0 {
+        return Ok((
+            CexClusterReport {
+                cex_depth: None,
+                sampled_cex: 0,
+                proposals: Vec::new(),
+                auto_applied: false,
+            },
+            Vec::new(),
+        ));
+    }
+
+    let mut u = Unroll::new(g, make_sat(), false);
+    let mut found_depth = None;
+    for d in 0..=max_depth {
+        u.add_frame();
+        let any_bad = u.new_var();
+        let mut or_clause = vec![-any_bad];
+        for &b in &g.bads {
+            or_clause.push(u.lit(d, b));
+        }
+        u.sat.add_clause(&or_clause);
+        if u.sat.solve(&[any_bad]) == Answer::Sat {
+            found_depth = Some(d);
+            // Fix `any_bad` true permanently at this depth for diverse sampling.
+            u.sat.add_clause(&[any_bad]);
+            break;
+        }
+    }
+
+    let Some(depth) = found_depth else {
+        return Ok((
+            CexClusterReport {
+                cex_depth: None,
+                sampled_cex: 0,
+                proposals: Vec::new(),
+                auto_applied: false,
+            },
+            Vec::new(),
+        ));
+    };
+
+    let mut traces = Vec::new();
+    for _ in 0..max_samples {
+        if u.sat.solve(&[]) != Answer::Sat {
+            break;
+        }
+        let init: Vec<bool> = g
+            .latches
+            .iter()
+            .map(|l| u.sat.value(u.lit(0, l.lit)))
+            .collect();
+        let mut inputs = Vec::with_capacity(depth + 1);
+        let mut block_clause = Vec::new();
+        for f in 0..=depth {
+            let mut row = Vec::with_capacity(g.inputs.len());
+            for &inp in &g.inputs {
+                let sl = u.lit(f, inp);
+                let val = u.sat.value(sl);
+                row.push(val);
+                // Block this exact input assignment across frames 0..=depth.
+                block_clause.push(if val { -sl } else { sl });
+            }
+            inputs.push(row);
+        }
+
+        let trace = Trace { init, inputs };
+        if certify::replay_unsafe(g, depth, &trace).is_ok() {
+            traces.push(trace);
+        }
+        if block_clause.is_empty() {
+            break;
+        }
+        u.sat.add_clause(&block_clause);
+    }
+
+    let proposals = extract_common_violations(g, &traces);
+    let report = CexClusterReport {
+        cex_depth: Some(depth),
+        sampled_cex: traces.len(),
+        proposals,
+        auto_applied: false,
+    };
+    Ok((report, traces))
+}
+
+fn input_name(g: &Aig, idx: usize) -> String {
+    let v = var(g.inputs[idx]);
+    g.names
+        .get(&v)
+        .cloned()
+        .unwrap_or_else(|| format!("in_{idx}"))
+}
+
+fn fmt_lit(name: &str, val: bool) -> String {
+    if val {
+        name.to_string()
+    } else {
+        format!("!{name}")
+    }
+}
+
+/// Extract interface input events (single-input or same-cycle input pairs)
+/// occurring in every (or most) sampled CEX traces, and propose their negation
+/// as candidate missing `assume` clauses.
+fn extract_common_violations(g: &Aig, traces: &[Trace]) -> Vec<ProposedAssume> {
+    let total = traces.len();
+    if total == 0 || g.inputs.is_empty() {
+        return Vec::new();
+    }
+    let n_in = g.inputs.len().min(32);
+    let names: Vec<String> = (0..n_in).map(|i| input_name(g, i)).collect();
+    let mut proposals = Vec::new();
+
+    // 1. Single-input violations: `in[i] == val` occurs in every CEX trace
+    //    while `!val` does not occur in every CEX trace.
+    for i in 0..n_in {
+        for val in [true, false] {
+            let support = traces
+                .iter()
+                .filter(|t| t.inputs.iter().any(|frame| frame[i] == val))
+                .count();
+            let opposite_support = traces
+                .iter()
+                .filter(|t| t.inputs.iter().any(|frame| frame[i] == !val))
+                .count();
+            if support == total && opposite_support < total {
+                let expr = if val {
+                    format!("!{}", names[i])
+                } else {
+                    names[i].clone()
+                };
+                proposals.push(ProposedAssume {
+                    expression: expr,
+                    support_count: support,
+                    total_cex: total,
+                    arity: 1,
+                    input_indices: vec![i],
+                });
+            }
+        }
+    }
+
+    // 2. Pairwise same-cycle interface violations: `(in[i] == vi && in[j] == vj)`
+    //    occurs in every CEX trace, and both signals individually are active
+    //    (at least one of the remaining 3 polarity combinations is absent in
+    //    some trace, filtering out unconstrained noise inputs).
+    let active_inputs: Vec<usize> = (0..n_in)
+        .filter(|&i| {
+            let t_sup = traces
+                .iter()
+                .filter(|t| t.inputs.iter().any(|f| f[i]))
+                .count();
+            let f_sup = traces
+                .iter()
+                .filter(|t| t.inputs.iter().any(|f| !f[i]))
+                .count();
+            (t_sup == total && f_sup < total) || (f_sup == total && t_sup < total)
+        })
+        .collect();
+
+    for ai in 0..active_inputs.len() {
+        for aj in (ai + 1)..active_inputs.len() {
+            let i = active_inputs[ai];
+            let j = active_inputs[aj];
+            for (vi, vj) in [(true, false), (false, true), (true, true), (false, false)] {
+                let support = traces
+                    .iter()
+                    .filter(|t| t.inputs.iter().any(|f| f[i] == vi && f[j] == vj))
+                    .count();
+                if support == total {
+                    let other_universal =
+                        [(true, true), (true, false), (false, true), (false, false)]
+                            .iter()
+                            .filter(|&&(a, b)| a != vi || b != vj)
+                            .any(|&(a, b)| {
+                                traces
+                                    .iter()
+                                    .all(|t| t.inputs.iter().any(|f| f[i] == a && f[j] == b))
+                            });
+                    if !other_universal {
+                        let expr = format!(
+                            "!({} && {})",
+                            fmt_lit(&names[i], vi),
+                            fmt_lit(&names[j], vj)
+                        );
+                        proposals.push(ProposedAssume {
+                            expression: expr,
+                            support_count: support,
+                            total_cex: total,
+                            arity: 2,
+                            input_indices: vec![i, j],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Rank pairwise (less over-constraining) violations alongside single-input
+    // triggers by support count, preferring specific handshake pairs when tied.
+    proposals.sort_by(|a, b| {
+        b.support_count
+            .cmp(&a.support_count)
+            .then_with(|| b.arity.cmp(&a.arity))
+            .then_with(|| a.expression.cmp(&b.expression))
+    });
+    proposals
+}

@@ -1,6 +1,6 @@
 # RFC-008: `HotCut` (CEGIS Helper-Lemma Synthesis & Diverse CEX Clustering) & `PolySEC` (Algebraic Datapath SEC)
 
-- **Status:** Proposed
+- **Status:** Implemented (`v0.5.0-dev`)
 - **Target Release:** `v0.5.0`
 - **Crates / Paths:** `informal-hotcut` (`engines/meta/hotcut/`), `informal-polysec` (`engines/word/polysec/`)
 - **CLI / Paper IDs:** `hotcut` (`HotCut`), `polysec` (`PolySEC`)

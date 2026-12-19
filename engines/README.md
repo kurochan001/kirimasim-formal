@@ -49,8 +49,8 @@ Every engine has a single, consistent **3-part identity** across academic papers
 | Paper Name | CLI / Bench ID | Crate Name | Target Path | Algorithm & Strengths | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **WSMT** | `wbmc`, `wkind`, `ic3sa` | `informal-bitwuzla` | `engines/word/wsmt` | Bitwuzla word-level BMC, $k$-induction, and IC3SA w/ prophecy over `Sort::Array` | Implemented |
-| **Split-IC3** | `split` | `informal-split` | `engines/word/split` | Coupled control-bit IC3 + lazy word-level Bitwuzla relational predicate synthesis | Planned `v0.5.0` ([RFC-002](../docs/rfcs/RFC-002-split-ic3.md)) |
-| **PolySEC** | `polysec` | `informal-polysec` | `engines/word/polysec` | Computer-algebra (Gröbner-basis) datapath SEC for multipliers, MACs, ECC, CRC | Planned `v0.5.0` ([RFC-008](../docs/rfcs/RFC-008-hotcut-and-polysec.md)) |
+| **Split-IC3** | `split` | `informal-split` | `engines/word/split` | Coupled control-bit IC3 + lazy word-level relational predicate synthesis | Implemented (`v0.5.0-dev`, [RFC-002](../docs/rfcs/RFC-002-split-ic3.md)) |
+| **PolySEC** | `polysec` | `informal-polysec` | `engines/word/polysec` | Computer-algebra (Gröbner-basis / $\text{GF}(2)$) datapath SEC for multipliers, MACs, ECC, CRC | Implemented (`v0.5.0-dev`, [RFC-008](../docs/rfcs/RFC-008-hotcut-and-polysec.md)) |
 
 ### Meta-Engines, Abstraction & Synthesis (`engines/meta/`)
 
@@ -60,7 +60,7 @@ Every engine has a single, consistent **3-part identity** across academic papers
 | **TaintSlice** | `taint` | `informal-taint` | `engines/meta/taint` | Static forward taint/X-source cone slicer for X-Prop and SPV | Implemented (`v0.3.0-dev`, [RFC-007](../docs/rfcs/RFC-007-cone-ic3-and-taint-slice.md)) |
 | **DiffRepair** | `repair` | `informal-repair` | `engines/meta/repair` | Semantic-diff invariant repair across RTL commits via canonical SV signal paths | Implemented (`v0.3.0-dev`, [RFC-003](../docs/rfcs/RFC-003-diff-repair.md)) |
 | **PhaseFold** | `phase` | `informal-phase` | `engines/meta/phase` | Automated symbolic phase splitting (reset/boot/steady-state) & period-$p$ folding | Implemented (`v0.4.0-dev`, [RFC-004](../docs/rfcs/RFC-004-phase-fold.md)) |
-| **HotCut** | `hotcut` | `informal-hotcut` | `engines/meta/hotcut` | CTI hot-cut CEGIS helper-lemma synthesis & diverse CEX clustering for env debug | Planned `v0.5.0` ([RFC-008](../docs/rfcs/RFC-008-hotcut-and-polysec.md)) |
+| **HotCut** | `hotcut` | `informal-hotcut` | `engines/meta/hotcut` | CTI hot-cut CEGIS helper-lemma synthesis & diverse CEX clustering for env debug | Implemented (`v0.5.0-dev`, [RFC-008](../docs/rfcs/RFC-008-hotcut-and-polysec.md)) |
 | **ExtBridge** | `ext` | `informal-engines-ext` | `engines/meta/ext` | Subprocess plugin runner for rIC3, ABC, Pono, AVR, Avy, BtorMC (`config/engines.toml`) | Implemented |
 
 ---

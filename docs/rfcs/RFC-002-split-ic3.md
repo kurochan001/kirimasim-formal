@@ -1,6 +1,6 @@
 # RFC-002: `Split-IC3` — Coupled Control-Bit / Datapath-Word Co-Proving IC3
 
-- **Status:** Proposed
+- **Status:** Implemented (`v0.5.0-dev`)
 - **Target Release:** `v0.5.0`
 - **Crate / Path:** `informal-split` (`engines/word/split/`)
 - **CLI / Paper ID:** `split` (`Split-IC3`)

@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 informal-aig.workspace = true
 informal-bmc.workspace = true
 informal-engine.workspace = true

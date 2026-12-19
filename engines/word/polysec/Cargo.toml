@@ -9,5 +9,6 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 informal-aig.workspace = true
+informal-engine.workspace = true
 informal-ir.workspace = true
 serde.workspace = true

@@ -14,6 +14,7 @@ pub mod complexity;
 pub mod cov;
 pub mod lp;
 pub mod miter;
+pub mod nextgen;
 pub mod overlay;
 pub mod progress;
 pub mod proof_core;

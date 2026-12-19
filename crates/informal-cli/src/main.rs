@@ -340,6 +340,46 @@ fn in_house(isolate: bool) -> anyhow::Result<Vec<std::sync::Arc<dyn informal_eng
     Ok(informal_engines_ext::isolated::wrap(engines, &exe))
 }
 
+fn nextgen_engines() -> Vec<std::sync::Arc<dyn informal_engine::Engine>> {
+    let mut engines = informal_orbit::engines();
+    engines.extend(informal_split::engines());
+    engines.extend(informal_phase::engines());
+    engines.extend(informal_polysec::engines());
+    engines.extend(informal_swarm::nextgen_engines());
+    engines
+}
+
+/// Normalize bare paper/CLI engine aliases (`ic3`, `bmc`, `kind`, ...) to the
+/// canonical registered engine name when matching `--only`.
+fn engine_matches_filter(engine_name: &str, filter: &str) -> bool {
+    if engine_name == filter {
+        return true;
+    }
+    let canonical = match filter {
+        "bmc" => "informal-bmc",
+        "bmc-s10" => "informal-bmc-10",
+        "bmc-s65" => "informal-bmc-65",
+        "kind" => "informal-kind",
+        "kind-inv" => "informal-kind-ic3",
+        "ic3" => "informal-ic3",
+        "ic3-mt" => "informal-ic3-mt",
+        "gla" => "informal-gla",
+        "ic3-inn" => "informal-ic3-inn",
+        "imc" => "informal-imc",
+        "fcar" => "informal-car",
+        "bcar" => "informal-bcar",
+        "bdd" => "informal-bdd",
+        "klive" => "informal-klive",
+        "rlive" => "informal-rlive",
+        "swarm" => "informal-swarm",
+        "wbmc" => "informal-wbmc",
+        "wkind" => "informal-wkind",
+        "ic3sa" => "informal-ic3sa",
+        _ => return false,
+    };
+    engine_name == canonical
+}
+
 fn load_engines(
     path: Option<&Path>,
     only: &[String],
@@ -348,7 +388,8 @@ fn load_engines(
     let mut engines = informal_engines_ext::load_or_default(path)?;
     engines.extend(in_house(isolate)?);
     if !only.is_empty() {
-        engines.retain(|e| only.iter().any(|n| n == e.name()));
+        engines.extend(nextgen_engines());
+        engines.retain(|e| only.iter().any(|n| engine_matches_filter(e.name(), n)));
         if engines.is_empty() {
             bail!(
                 "none of {only:?} is defined in {}",

@@ -13,7 +13,7 @@ Every RFC is designed to be:
 
 | RFC | Engine(s) | Crate(s) | CLI ID(s) | Target Release | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [RFC-000](RFC-000-svmeta-and-engine-layout.md) | `svmeta/v1` & `engines/` Layout | `informal-{ir,cert,ic3,kind}` | — | `v0.3.0` (Foundation) | In Progress (`engines/`, `svmeta/v1`, `lower --emit-svmeta` landed) |
+| [RFC-000](RFC-000-svmeta-and-engine-layout.md) | `svmeta/v1` & `engines/` Layout | `informal-{ir,cert,kind}` + `sv-netlist::svmeta` | — | `v0.3.0` (Foundation) | Implemented (`engines/`, `informal-cert`, `informal-kind`, `svmeta/v1`, `engines/harness/`) |
 | [RFC-006](RFC-006-pulse.md) | **Pulse** (Online Telemetry Controller) | `informal-pulse` | `pulse` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
 | [RFC-007](RFC-007-cone-ic3-and-taint-slice.md) | **Cone-IC3** & **TaintSlice** | `informal-cone`, `informal-taint` | `cone`, `taint` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
 | [RFC-003](RFC-003-diff-repair.md) | **DiffRepair** (Semantic-Diff Inv Seeding) | `informal-repair` | `repair` | `v0.3.0` | Implemented (`v0.3.0-dev`) |

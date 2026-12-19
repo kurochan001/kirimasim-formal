@@ -1608,6 +1608,7 @@ version = "0.2.1"
 dependencies = [
  "anyhow",
  "informal-aig",
+ "informal-cert",
  "informal-engine",
  "informal-ir",
  "informal-sat",
@@ -1627,6 +1628,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-cert"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "informal-compat"
 version = "0.2.1"
 dependencies = [
@@ -1641,6 +1655,17 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "informal-cone"
+version = "0.2.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+ "serde",
 ]
 
 [[package]]
@@ -1699,6 +1724,19 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "informal-hotcut"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
 ]
 
 [[package]]
@@ -1781,11 +1819,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-polysec"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-engine",
+ "informal-ir",
+ "serde",
+]
+
+[[package]]
 name = "informal-pulse"
 version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "informal-repair"
+version = "0.2.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1802,10 +1865,16 @@ dependencies = [
  "anyhow",
  "informal-aig",
  "informal-bmc",
+ "informal-cone",
  "informal-engine",
+ "informal-hotcut",
  "informal-ir",
  "informal-liberty",
+ "informal-polysec",
+ "informal-repair",
+ "informal-sat",
  "informal-svlang",
+ "informal-taint",
  "informal-trace",
  "informal-upf",
  "libc",
@@ -1834,6 +1903,16 @@ dependencies = [
  "informal-bmc",
  "informal-engine",
  "informal-sat",
+ "serde",
+]
+
+[[package]]
+name = "informal-taint"
+version = "0.2.1"
+dependencies = [
+ "informal-ir",
+ "serde",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

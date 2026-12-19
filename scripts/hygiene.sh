@@ -25,8 +25,6 @@ fi
 is_exempt_rs() {
     case "$1" in
         engines/bit/bmc/src/ic3.rs|\
-        engines/bit/bmc/src/certify.rs|\
-        engines/bit/bmc/src/certificate.rs|\
         engines/core/sat/src/mini.rs|\
         crates/informal-cli/src/main.rs|\
         crates/informal-session/src/complexity.rs|\

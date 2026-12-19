@@ -1,6 +1,6 @@
 # RFC-000: `engines/` Workspace Layout, `informal-bmc` Decomposition, & `svmeta/v1` RTL Metadata Contract
 
-- **Status:** Proposed
+- **Status:** Implemented (`engines/`, `informal-cert`, `informal-kind`, `svmeta/v1`, `sv-netlist::svmeta`, `engines/harness/`)
 - **Target Release:** `v0.3.0` (Foundation)
 - **Crates:** `svlang` (`sv-netlist`), `informal-ir`, `informal-cert`, `informal-bmc`, `informal-kind`, `informal-ic3`, `informal-gla`, `informal-engine`
 

@@ -196,7 +196,10 @@ fn is_model_reset_constraint(sym: Option<&str>) -> bool {
     })
 }
 
-fn tick_reset_for_clocks(clocks: &[(String, u32, u32)], has_reset: bool) -> informal_svlang::TickReset {
+fn tick_reset_for_clocks(
+    clocks: &[(String, u32, u32)],
+    has_reset: bool,
+) -> informal_svlang::TickReset {
     if !has_reset {
         return informal_svlang::TickReset::default();
     }
@@ -1111,10 +1114,12 @@ fn build_dual_rail_miter_btor2(
                     _ => {}
                 }
 
-                let w = l
-                    .sort
-                    .and_then(|s| m.width(s))
-                    .ok_or_else(|| format!("sec dual-rail ({side}): unsupported non-bitvec op {:?}", l.op))?;
+                let w = l.sort.and_then(|s| m.width(s)).ok_or_else(|| {
+                    format!(
+                        "sec dual-rail ({side}): unsupported non-bitvec op {:?}",
+                        l.op
+                    )
+                })?;
                 let srt = self.bv_sort(w);
 
                 match l.op {
@@ -1171,7 +1176,8 @@ fn build_dual_rail_miter_btor2(
                             if let Some(kp) = kp_states_by_name {
                                 if let Some(&kp_rel) = kp.get(&l.id) {
                                     let nid = self.alloc();
-                                    let _ = writeln!(self.out, "{nid} input {srt} keypoint.{kp_rel}");
+                                    let _ =
+                                        writeln!(self.out, "{nid} input {srt} keypoint.{kp_rel}");
                                     val_map.insert(l.id, nid);
                                     let zx = self.zero(w);
                                     x_map.insert(l.id, zx);
@@ -1284,9 +1290,17 @@ fn build_dual_rail_miter_btor2(
                         let av = v_of(l.args[0], &val_map)?;
                         let ax = x_of(l.args[0], &x_map)?;
                         let nv = self.alloc();
-                        let _ = writeln!(self.out, "{nv} slice {srt} {av} {} {}", l.nums[0], l.nums[1]);
+                        let _ = writeln!(
+                            self.out,
+                            "{nv} slice {srt} {av} {} {}",
+                            l.nums[0], l.nums[1]
+                        );
                         let nx = self.alloc();
-                        let _ = writeln!(self.out, "{nx} slice {srt} {ax} {} {}", l.nums[0], l.nums[1]);
+                        let _ = writeln!(
+                            self.out,
+                            "{nx} slice {srt} {ax} {} {}",
+                            l.nums[0], l.nums[1]
+                        );
                         val_map.insert(l.id, nv);
                         x_map.insert(l.id, nx);
                     }
@@ -1320,7 +1334,8 @@ fn build_dual_rail_miter_btor2(
                         let nv = self.binop(l.op.name(), srt, av, bv);
                         let ax_or_bx = self.binop("or", asrt, ax, bx);
                         let v_diff = self.binop("xor", asrt, av, bv);
-                        let def_diff_bits = self.binop("and", asrt, -(ax_or_bx as i64), v_diff as i64);
+                        let def_diff_bits =
+                            self.binop("and", asrt, -(ax_or_bx as i64), v_diff as i64);
                         let def_diff = self.unop("redor", self.sort1, def_diff_bits as i64);
                         let any_x = self.unop("redor", self.sort1, ax_or_bx as i64);
                         let nx = self.binop("and", self.sort1, any_x as i64, -(def_diff as i64));
@@ -1460,20 +1475,27 @@ fn build_dual_rail_miter_btor2(
     let v_ref = |arg: i64, vm: &HashMap<u32, u32>| -> i64 {
         let base = arg.unsigned_abs() as u32;
         let mapped = vm[&base] as i64;
-        if arg < 0 { -mapped } else { mapped }
+        if arg < 0 {
+            -mapped
+        } else {
+            mapped
+        }
     };
-    let x_ref = |arg: i64, xm: &HashMap<u32, u32>| -> i64 {
-        xm[&(arg.unsigned_abs() as u32)] as i64
-    };
+    let x_ref =
+        |arg: i64, xm: &HashMap<u32, u32>| -> i64 { xm[&(arg.unsigned_abs() as u32)] as i64 };
 
     let mut spec_v = v_ref(target.spec_ref, &spec_vmap);
     let mut spec_x = x_ref(target.spec_ref, &spec_xmap);
     let imp_v = v_ref(target.imp_ref, &imp_vmap);
     let imp_x = x_ref(target.imp_ref, &imp_xmap);
-    b.trace_outputs.push((spec_v, format!("spec.{}", target.spec_sig)));
-    b.trace_outputs.push((spec_x, format!("spec.{}_x", target.spec_sig)));
-    b.trace_outputs.push((imp_v, format!("imp.{}", target.imp_sig)));
-    b.trace_outputs.push((imp_x, format!("imp.{}_x", target.imp_sig)));
+    b.trace_outputs
+        .push((spec_v, format!("spec.{}", target.spec_sig)));
+    b.trace_outputs
+        .push((spec_x, format!("spec.{}_x", target.spec_sig)));
+    b.trace_outputs
+        .push((imp_v, format!("imp.{}", target.imp_sig)));
+    b.trace_outputs
+        .push((imp_x, format!("imp.{}_x", target.imp_sig)));
 
     let sort_tgt = b.bv_sort(target.width);
     if !lec && target.latency > 0 {
@@ -1598,7 +1620,11 @@ fn find_input_line(m: &Model, top: &str, name: &str) -> Option<(u32, u32, String
     None
 }
 
-fn find_state_line(m: &Model, top: &str, name: &str) -> Option<(u32, Option<StateSortKey>, String)> {
+fn find_state_line(
+    m: &Model,
+    top: &str,
+    name: &str,
+) -> Option<(u32, Option<StateSortKey>, String)> {
     let rel_target = strip_top(name.trim(), Some(top));
     for l in m.with_op(Op::State) {
         let Some(sym) = l.symbol.as_deref() else {
@@ -2108,6 +2134,29 @@ fn prove_sec_from_btor_timed(
         let trace_btor_path = s.workdir.join(format!("{}.trace.btor2", tgt.name));
         std::fs::write(&btor_path, engine_btor).map_err(|e| format!("check_sec: {e}"))?;
         std::fs::write(&trace_btor_path, &full_miter).map_err(|e| format!("check_sec: {e}"))?;
+
+        // Fast algebraic LEC path (RFC-008b PolySEC): closes wide arithmetic &
+        // GF(2) datapath equivalence cones in microseconds with verified certs.
+        if setup.lec && !matches!(setup.x_mode, SecXMode::CareSet | SecXMode::DualRail) {
+            let t_poly = Instant::now();
+            if crate::nextgen::try_polysec_equiv(engine_btor) == Some(true) {
+                let _ = std::fs::remove_file(&btor_path);
+                let _ = std::fs::remove_file(&trace_btor_path);
+                checks.push(SecCheck {
+                    name: tgt.name.clone(),
+                    kind: tgt.kind.to_string(),
+                    spec_sig: tgt.spec_sig.clone(),
+                    imp_sig: tgt.imp_sig.clone(),
+                    width: tgt.width,
+                    latency: tgt.latency,
+                    status: SecStatus::Proven,
+                    engine: Some("polysec".into()),
+                    ms: t_poly.elapsed().as_millis(),
+                    trace: None,
+                });
+                continue;
+            }
+        }
 
         let run = run_app_target(
             s,

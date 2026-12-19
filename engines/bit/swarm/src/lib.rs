@@ -81,12 +81,50 @@ impl Engine for SwarmEngine {
     }
 }
 
+/// Bidirectional $R_{\text{sim}}$ ↔ IC3 co-loop engine (`ic3-sim`, RFC-005).
+pub struct Ic3SimEngine;
+
+impl Engine for Ic3SimEngine {
+    fn name(&self) -> &str {
+        "ic3-sim"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            formats: FORMATS.to_vec(),
+            proves: true,
+            finds_bugs: true,
+            liveness: false,
+            domain: EngineDomain::BitLevel,
+            kind: EngineKind::Ic3,
+            min_effort: Effort::Standard,
+            certifies: true,
+            ..Default::default()
+        }
+    }
+
+    fn check(&self, req: &CheckRequest, ctx: &RunContext) -> anyhow::Result<EngineResult> {
+        let t0 = Instant::now();
+        let g = match informal_bmc::load_aig(&req.model) {
+            Ok(g) => g,
+            Err(e) => return Ok(result(self.name(), unknown(format!("{e:#}")), t0)),
+        };
+        let outcome = solve_ic3_sim(&g, &Ic3SimConfig::default(), informal_sat::best, ctx);
+        Ok(result(self.name(), outcome.verdict, t0))
+    }
+}
+
 /// The in-house simulation-guided swarm fleet.
 pub fn engines() -> Vec<Arc<dyn Engine>> {
     if informal_sat::Cadical::signature().is_none() {
         return Vec::new();
     }
     vec![Arc::new(SwarmEngine)]
+}
+
+/// Opt-in next-gen `IC3-Sim` engine entry (`ic3-sim`).
+pub fn nextgen_engines() -> Vec<Arc<dyn Engine>> {
+    vec![Arc::new(Ic3SimEngine)]
 }
 
 #[cfg(test)]

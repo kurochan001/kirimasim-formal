@@ -4,8 +4,10 @@ members = [
     "engines/core/ir",
     "engines/core/aig",
     "engines/core/sat",
+    "engines/core/cert",
     "engines/core/engine",
     "engines/bit/bmc",
+    "engines/bit/kind",
     "engines/bit/ic3",
     "engines/bit/imc",
     "engines/bit/car",
@@ -66,6 +68,7 @@ informal-tcl = { path = "crates/informal-tcl" }
 informal-fpv = { path = "crates/informal-fpv" }
 informal-sat = { path = "engines/core/sat" }
 informal-aig = { path = "engines/core/aig" }
+informal-cert = { path = "engines/core/cert" }
 informal-bmc = { path = "engines/bit/bmc" }
 informal-liveness = { path = "engines/bit/live" }
 informal-bdd = { path = "engines/bit/bdd" }
@@ -73,6 +76,14 @@ informal-imc = { path = "engines/bit/imc" }
 informal-car = { path = "engines/bit/car" }
 informal-ic3 = { path = "engines/bit/ic3" }
 informal-swarm = { path = "engines/bit/swarm" }
+informal-cone = { path = "engines/bit/cone" }
+informal-orbit = { path = "engines/bit/orbit" }
+informal-split = { path = "engines/word/split" }
+informal-polysec = { path = "engines/word/polysec" }
+informal-taint = { path = "engines/meta/taint" }
+informal-repair = { path = "engines/meta/repair" }
+informal-phase = { path = "engines/meta/phase" }
+informal-hotcut = { path = "engines/meta/hotcut" }
 informal-svlang = { path = "crates/informal-svlang" }
 svlang = { git = "https://github.com/mayurkubavat/svlang.git", tag = "v0.9.0" }
 svlang-lint = { git = "https://github.com/mayurkubavat/svlang.git", tag = "v0.9.0" }

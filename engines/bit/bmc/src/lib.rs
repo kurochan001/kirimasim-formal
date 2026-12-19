@@ -7,8 +7,7 @@
 //! modular crate/file behind [`informal_engine::Engine`].
 
 pub mod bmc;
-pub mod certificate;
-pub mod certify;
+pub use informal_cert::{certificate, certify};
 pub mod cnf;
 pub mod deadend;
 pub mod hub;

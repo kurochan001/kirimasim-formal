@@ -42,7 +42,7 @@ Every engine has a single, consistent **3-part identity** across academic papers
 | **kLive** / **RLive** | `klive`, `rlive` | `informal-liveness` | `engines/bit/live` | $k$-liveness & SCC-guided RLive for `s_eventually` / `s_until` | Implemented |
 | **Swarm** / **IC3-Sim** | `swarm`, `ic3-sim` | `informal-swarm` | `engines/bit/swarm` | Bit-parallel simulation fuzzer + bidirectional $R_{\text{sim}}$ ↔ IC3 co-loop | `swarm` implemented; `ic3-sim` planned ([RFC-005](../docs/rfcs/RFC-005-ic3-sim.md)) |
 | **Orbit-IC3** | `orbit` | `informal-orbit` | `engines/bit/orbit` | Symmetry-quotiented / orbit-projecting IC3 using `svmeta/v1` automorphisms | Planned `v0.4.0` ([RFC-001](../docs/rfcs/RFC-001-orbit-ic3.md)) |
-| **Cone-IC3** | `cone` | `informal-cone` | `engines/bit/cone` | COI-clustered multi-property IC3 for bulk COV / UNR reachability | Planned `v0.3.0` ([RFC-007](../docs/rfcs/RFC-007-cone-ic3-and-taint-slice.md)) |
+| **Cone-IC3** | `cone` | `informal-cone` | `engines/bit/cone` | COI-clustered multi-property IC3 for bulk COV / UNR reachability | Implemented (`v0.3.0-dev`, [RFC-007](../docs/rfcs/RFC-007-cone-ic3-and-taint-slice.md)) |
 
 ### Word-Level, Hybrid & Algebraic Engines (`engines/word/`)
 
@@ -57,8 +57,8 @@ Every engine has a single, consistent **3-part identity** across academic papers
 | Paper Name | CLI / Bench ID | Crate Name | Target Path | Algorithm & Strengths | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Pulse** | `pulse` | `informal-pulse` | `engines/meta/pulse` | Online progress-telemetry portfolio controller (dynamic worker suspension & core reallocation) | Implemented (`v0.3.0-dev`, [RFC-006](../docs/rfcs/RFC-006-pulse.md)) |
-| **TaintSlice** | `taint` | `informal-taint` | `engines/meta/taint` | Static forward taint/X-source cone slicer for X-Prop and SPV | Planned `v0.3.0` ([RFC-007](../docs/rfcs/RFC-007-cone-ic3-and-taint-slice.md)) |
-| **DiffRepair** | `repair` | `informal-repair` | `engines/meta/repair` | Semantic-diff invariant repair across RTL commits via canonical SV signal paths | Planned `v0.3.0` ([RFC-003](../docs/rfcs/RFC-003-diff-repair.md)) |
+| **TaintSlice** | `taint` | `informal-taint` | `engines/meta/taint` | Static forward taint/X-source cone slicer for X-Prop and SPV | Implemented (`v0.3.0-dev`, [RFC-007](../docs/rfcs/RFC-007-cone-ic3-and-taint-slice.md)) |
+| **DiffRepair** | `repair` | `informal-repair` | `engines/meta/repair` | Semantic-diff invariant repair across RTL commits via canonical SV signal paths | Implemented (`v0.3.0-dev`, [RFC-003](../docs/rfcs/RFC-003-diff-repair.md)) |
 | **PhaseFold** | `phase` | `informal-phase` | `engines/meta/phase` | Automated symbolic phase splitting (reset/boot/steady-state) & period-$p$ folding | Planned `v0.4.0` ([RFC-004](../docs/rfcs/RFC-004-phase-fold.md)) |
 | **HotCut** | `hotcut` | `informal-hotcut` | `engines/meta/hotcut` | CTI hot-cut CEGIS helper-lemma synthesis & diverse CEX clustering for env debug | Planned `v0.5.0` ([RFC-008](../docs/rfcs/RFC-008-hotcut-and-polysec.md)) |
 | **ExtBridge** | `ext` | `informal-engines-ext` | `engines/meta/ext` | Subprocess plugin runner for rIC3, ABC, Pono, AVR, Avy, BtorMC (`config/engines.toml`) | Implemented |

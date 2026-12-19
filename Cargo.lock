@@ -737,6 +737,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-cone"
+version = "0.2.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-debug"
 version = "0.2.1"
 dependencies = [
@@ -904,6 +915,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-repair"
+version = "0.2.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "informal-sat"
 version = "0.2.1"
 dependencies = [
@@ -950,6 +975,18 @@ dependencies = [
  "informal-bmc",
  "informal-engine",
  "informal-sat",
+]
+
+[[package]]
+name = "informal-taint"
+version = "0.2.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

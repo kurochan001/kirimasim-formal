@@ -129,6 +129,9 @@ enum Cmd {
         /// Lower X/Z constant bits ('x, out-of-range array reads) as 0 instead of fresh free inputs.
         #[arg(long)]
         x_zero: bool,
+        /// Write `svmeta/v1` RTL semantic metadata JSON sidecar (RFC-000) to this path.
+        #[arg(long)]
+        emit_svmeta: Option<PathBuf>,
     },
     /// Run a JasperGold or VC Formal style Tcl script (or an interactive
     /// shell when no script is given).
@@ -723,7 +726,9 @@ fn main() -> anyhow::Result<()> {
             skip_initial_checks,
             isunknown_is_false,
             x_zero,
+            emit_svmeta,
         } => {
+            let top_label = top.clone().unwrap_or_else(|| "top".into());
             let req = informal_svlang::Request {
                 files,
                 top,
@@ -745,6 +750,13 @@ fn main() -> anyhow::Result<()> {
             }
             if !l.ok {
                 bail!("{}", l.errors.join("\n"));
+            }
+            if let Some(meta_path) = emit_svmeta {
+                let model = informal_ir::parse(&l.btor2)
+                    .context("parsing lowered Btor2 for svmeta/v1 extraction")?;
+                let meta = informal_ir::extract_from_btor2(top_label, &model, l.btor2.as_bytes());
+                meta.save_file(&meta_path)
+                    .with_context(|| format!("writing svmeta to {}", meta_path.display()))?;
             }
             print!("{}", l.btor2);
         }

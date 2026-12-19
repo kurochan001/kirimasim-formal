@@ -13,10 +13,10 @@ Every RFC is designed to be:
 
 | RFC | Engine(s) | Crate(s) | CLI ID(s) | Target Release | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [RFC-000](RFC-000-svmeta-and-engine-layout.md) | `svmeta/v1` & `engines/` Layout | `informal-{ir,cert,ic3,kind}` | — | `v0.3.0` (Foundation) | In Progress (`engines/` + `svmeta/v1` landed) |
+| [RFC-000](RFC-000-svmeta-and-engine-layout.md) | `svmeta/v1` & `engines/` Layout | `informal-{ir,cert,ic3,kind}` | — | `v0.3.0` (Foundation) | In Progress (`engines/`, `svmeta/v1`, `lower --emit-svmeta` landed) |
 | [RFC-006](RFC-006-pulse.md) | **Pulse** (Online Telemetry Controller) | `informal-pulse` | `pulse` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
-| [RFC-007](RFC-007-cone-ic3-and-taint-slice.md) | **Cone-IC3** & **TaintSlice** | `informal-cone`, `informal-taint` | `cone`, `taint` | `v0.3.0` | Proposed |
-| [RFC-003](RFC-003-diff-repair.md) | **DiffRepair** (Semantic-Diff Inv Seeding) | `informal-repair` | `repair` | `v0.3.0` | Proposed |
+| [RFC-007](RFC-007-cone-ic3-and-taint-slice.md) | **Cone-IC3** & **TaintSlice** | `informal-cone`, `informal-taint` | `cone`, `taint` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
+| [RFC-003](RFC-003-diff-repair.md) | **DiffRepair** (Semantic-Diff Inv Seeding) | `informal-repair` | `repair` | `v0.3.0` | Implemented (`v0.3.0-dev`) |
 | [RFC-001](RFC-001-orbit-ic3.md) | **Orbit-IC3** (Symmetry-Quotiented IC3) | `informal-orbit` | `orbit` | `v0.4.0` | Proposed |
 | [RFC-005](RFC-005-ic3-sim.md) | **IC3-Sim** (Bidirectional $R_{\text{sim}}$ Co-Loop) | `informal-swarm` | `ic3-sim` | `v0.4.0` | Proposed |
 | [RFC-004](RFC-004-phase-fold.md) | **PhaseFold** (Phase Split & Period-$p$ Fold) | `informal-phase` | `phase` | `v0.4.0` | Proposed |

@@ -1,6 +1,6 @@
 # RFC-007: `Cone-IC3` (Multi-Property COI-Clustered IC3) & `TaintSlice` (Static Taint-Cone Slicer)
 
-- **Status:** Proposed
+- **Status:** Implemented (`v0.3.0-dev`, `engines/bit/cone/` + `engines/meta/taint/`)
 - **Target Release:** `v0.3.0`
 - **Crates / Paths:** `informal-cone` (`engines/bit/cone/`), `informal-taint` (`engines/meta/taint/`)
 - **CLI / Paper IDs:** `cone` (`Cone-IC3`), `taint` (`TaintSlice`)

@@ -11,6 +11,7 @@
 pub mod btor2;
 pub mod features;
 pub mod svmeta;
+pub mod svmeta_extract;
 
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -21,6 +22,7 @@ pub use svmeta::{
     PartitionMeta, PhaseHint, PhaseKind, RelPredKind, RelationalPred, SignalMeta, SignalRole,
     SvMeta, SvMetaError, SymmetryGroup, SymmetryKind, TaintRoots, SVMETA_SCHEMA_V1,
 };
+pub use svmeta_extract::extract_from_btor2;
 
 /// A sort: a bit-vector of a given width or an array between two sorts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -1,0 +1,17 @@
+[package]
+name = "informal-repair"
+description = "Semantic-diff invariant repair across RTL commits via canonical SV signal paths (RFC-003)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+informal-aig.workspace = true
+informal-bmc.workspace = true
+informal-engine.workspace = true
+informal-ir.workspace = true
+informal-sat.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

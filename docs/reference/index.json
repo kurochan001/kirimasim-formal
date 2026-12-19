@@ -45,7 +45,8 @@
         "-D <DEFINE>",
         "--skip-initial-checks",
         "--isunknown-is-false",
-        "--x-zero"
+        "--x-zero",
+        "--emit-svmeta <EMIT_SVMETA>"
       ],
       "name": "lower"
     },
@@ -398,7 +399,7 @@
       "description": "Initialize, measure, query, or clear formal coverage (`coi`, `branch`, `toggle`, `functional`).",
       "gui_only": false,
       "name": "check_cov",
-      "reply_schema": "informal.cov/1",
+      "reply_schema": "object",
       "title": "Formal COI observability and UNR dead-code coverage"
     },
     {
@@ -406,7 +407,7 @@
       "description": "Load a connectivity CSV map into the `Connectivity` task, prove its rules, list statuses, or clear it.",
       "gui_only": false,
       "name": "check_conn",
-      "reply_schema": "informal.conn/1",
+      "reply_schema": "object",
       "title": "Formal CSV connectivity verification"
     },
     {
@@ -414,7 +415,7 @@
       "description": "Initialize, prove, list, or clear 2-copy self-composition X-propagation checks across outputs, control muxes, memories, assertions, or explicit signals.",
       "gui_only": false,
       "name": "check_xprop",
-      "reply_schema": "informal.xprop/1",
+      "reply_schema": "object",
       "title": "Exact 2-copy formal X-propagation verification"
     },
     {
@@ -422,7 +423,7 @@
       "description": "Create, prove, list, or clear 2-safety non-interference rules proving secret `-from` signals never influence observable `-to` signals.",
       "gui_only": false,
       "name": "check_spv",
-      "reply_schema": "informal.spv/1",
+      "reply_schema": "object",
       "title": "2-safety formal security taint / non-interference verification"
     },
     {
@@ -430,7 +431,7 @@
       "description": "Configure, prove, list, or clear dual-design equivalence checks between a reference `spec` RTL and a refactored/pipelined `imp` RTL (`lec: false` for sequential SEC with optional `latency`, `lec: true` for combinational keypoint LEC).",
       "gui_only": false,
       "name": "check_sec",
-      "reply_schema": "informal.sec/1",
+      "reply_schema": "object",
       "title": "Dual-design formal sequential (SEC) and combinational (LEC) equivalence checking"
     },
     {
@@ -438,7 +439,7 @@
       "description": "Load an OpenTitan HJSON/JSON, CSV, or UVM RAL `.sv` (`uvm_reg_block`) register specification into task `CSR` and prove reset, read-back, `RW`/`RO`/`W1C`/`W1S`/`W0C`/`WO`/`RC` access, `regwen` lock, and address non-aliasing properties.",
       "gui_only": false,
       "name": "check_csr",
-      "reply_schema": "informal.csr/1",
+      "reply_schema": "object",
       "title": "Automated CSR / RAL formal register verification"
     },
     {
@@ -446,7 +447,7 @@
       "description": "Generate, prove, list, or clear formal bus protocol assertion/assumption/cover VIP suites in task `Protocol` for TileLink-UL (`tlul`), AMBA AXI4-Lite (`axi4lite`), or AMBA APB (`apb`).",
       "gui_only": false,
       "name": "check_protocol",
-      "reply_schema": "informal.protocol/1",
+      "reply_schema": "object",
       "title": "Formal bus protocol VIP SVA generator (`tlul`, `axi4lite`, `apb`)"
     },
     {
@@ -3210,5 +3211,5 @@
       "usage": "report_overlay [-json]"
     }
   ],
-  "version": "0.1.0"
+  "version": "0.2.1"
 }

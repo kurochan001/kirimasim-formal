@@ -1,6 +1,6 @@
 # RFC-003: `DiffRepair` — Semantic-Diff Invariant Repair Across RTL Commits
 
-- **Status:** Proposed
+- **Status:** Implemented (`v0.3.0-dev`, `engines/meta/repair/`)
 - **Target Release:** `v0.3.0`
 - **Crate / Path:** `informal-repair` (`engines/meta/repair/`)
 - **CLI / Paper ID:** `repair` (`DiffRepair`)

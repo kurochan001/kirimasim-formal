@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "informal-aig"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-ir",
@@ -608,14 +608,14 @@ dependencies = [
 
 [[package]]
 name = "informal-app-conn"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-session",
 ]
 
 [[package]]
 name = "informal-app-csr"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-app-conn",
  "informal-session",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "informal-app-protocol"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-app-conn",
  "informal-session",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bdd"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bench"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-engine",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bitwuzla"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bmc"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "informal-car"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "informal-cert"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "informal-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "informal-compat"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-app-conn",
  "informal-app-csr",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "informal-cone"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-aig",
  "informal-bmc",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "informal-debug"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-ir",
  "informal-session",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "informal-engine"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-ir",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "informal-engines-ext"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "informal-fpv"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "informal-hotcut"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -841,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "informal-hwmcc"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "informal-ic3"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "informal-imc"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "informal-ir"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "informal-kind"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-bmc",
  "informal-engine",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "informal-liberty"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "thiserror 1.0.69",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "informal-liveness"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "informal-llm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "informal-mcp"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-bmc",
  "informal-engine",
@@ -948,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "informal-orbit"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -961,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "informal-phase"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "informal-polysec"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "informal-pulse"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "informal-repair"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-aig",
  "informal-bmc",
@@ -1006,14 +1006,14 @@ dependencies = [
 
 [[package]]
 name = "informal-sat"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "informal-session"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -1037,7 +1037,7 @@ dependencies = [
 
 [[package]]
 name = "informal-split"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "informal-svlang"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-ir",
  "informal-liberty",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "informal-swarm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "informal-taint"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-aig",
  "informal-bmc",
@@ -1087,11 +1087,11 @@ dependencies = [
 
 [[package]]
 name = "informal-tcl"
-version = "0.2.1"
+version = "0.3.0"
 
 [[package]]
 name = "informal-trace"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "informal-upf"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-sat",
  "informal-tcl",

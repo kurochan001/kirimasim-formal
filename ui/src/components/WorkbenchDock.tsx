@@ -16,6 +16,10 @@ export interface DockSlots {
   trace: React.ReactNode;
   schematic: React.ReactNode;
   apps: React.ReactNode;
+  dossier?: React.ReactNode;
+  engineLog?: React.ReactNode;
+  profiler?: React.ReactNode;
+  proposals?: React.ReactNode;
 }
 
 interface MountedPanel {
@@ -69,6 +73,57 @@ function applyPresetLayout(api: DockviewApi, preset: Exclude<LayoutPreset, "tria
       params: { slot: "apps" },
       position: { referencePanel: pTable, direction: "right" },
     });
+  } else if (preset === "engines") {
+    const pTable = api.addPanel({
+      id: "panel-table",
+      component: "slot",
+      title: "Properties",
+      params: { slot: "table" },
+    });
+    const pLog = api.addPanel({
+      id: "panel-engine-log",
+      component: "slot",
+      title: "Engine Pulse & Log",
+      params: { slot: "engineLog" },
+      position: { referencePanel: pTable, direction: "right" },
+    });
+    api.addPanel({
+      id: "panel-profiler",
+      component: "slot",
+      title: "Proof Profiler",
+      params: { slot: "profiler" },
+      position: { referencePanel: pLog, direction: "below" },
+    });
+    pLog.api.setActive();
+  } else if (preset === "certs") {
+    const pTable = api.addPanel({
+      id: "panel-table",
+      component: "slot",
+      title: "Properties",
+      params: { slot: "table" },
+    });
+    const pDossier = api.addPanel({
+      id: "panel-dossier",
+      component: "slot",
+      title: "Proof Dossier & Certifaiger",
+      params: { slot: "dossier" },
+      position: { referencePanel: pTable, direction: "right" },
+    });
+    api.addPanel({
+      id: "panel-source",
+      component: "slot",
+      title: "RTL Source",
+      params: { slot: "source" },
+      position: { referencePanel: pDossier, direction: "within" },
+    });
+    api.addPanel({
+      id: "panel-proposals",
+      component: "slot",
+      title: "Proposals & Waivers",
+      params: { slot: "proposals" },
+      position: { referencePanel: pDossier, direction: "below" },
+    });
+    pDossier.api.setActive();
   } else {
     const pLeft = api.addPanel({
       id: "panel-table",

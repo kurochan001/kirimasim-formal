@@ -136,6 +136,7 @@ informal lower [files] [OPTIONS]
 | `--skip-initial-checks` | — | Leave out assertions in initial blocks that check a signal at time zero (otherwise not supported) |
 | `--isunknown-is-false` | — | Lower $isunknown as 0 (otherwise not supported) |
 | `--x-zero` | — | Lower X/Z constant bits ('x, out-of-range array reads) as 0 instead of fresh free inputs |
+| `--emit-svmeta <EMIT_SVMETA>` | — | Write `svmeta/v1` RTL semantic metadata JSON sidecar (RFC-000) to this path |
 
 ### `informal shell`
 

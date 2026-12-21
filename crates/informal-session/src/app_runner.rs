@@ -111,7 +111,7 @@ pub fn run_app_target(
     let certificate = o.winner.as_ref().and_then(|w| w.certificate.clone());
     let wall_ms = o.wall_ms as u64;
 
-    if verdict == Verdict::Safe {
+    if verdict.is_definitive() {
         if let (Some(dir), Some(w)) = (&s.certificates, &o.winner) {
             let label = opts.cert_label.unwrap_or_else(|| {
                 model_path
@@ -130,6 +130,8 @@ pub fn run_app_target(
                 Err(e) => s.log(&format!("{label}: certificate not written: {e:#}")),
             }
         }
+    }
+    if verdict == Verdict::Safe {
         if let Some((dir, key, tag)) = cache_ctx {
             let winner_is_prover = winner_engine.as_deref().is_some_and(|wname| {
                 opts.engines.iter().any(|e| {

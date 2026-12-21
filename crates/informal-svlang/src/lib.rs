@@ -16,6 +16,7 @@ pub(crate) mod ieee_extra;
 pub mod macro_attr;
 pub mod ral;
 pub mod struct_graph;
+pub(crate) mod sva_multiclk;
 mod types;
 
 pub use cache::{

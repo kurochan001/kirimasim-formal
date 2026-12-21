@@ -1,0 +1,16 @@
+[package]
+name = "informal-split"
+description = "Split-IC3: coupled control-bit / datapath-word co-proving IC3 with lazy relational predicate refinement (RFC-002)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+informal-aig.workspace = true
+informal-bmc.workspace = true
+informal-engine.workspace = true
+informal-ir.workspace = true
+informal-sat.workspace = true
+serde.workspace = true

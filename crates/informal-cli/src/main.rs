@@ -129,6 +129,9 @@ enum Cmd {
         /// Lower X/Z constant bits ('x, out-of-range array reads) as 0 instead of fresh free inputs.
         #[arg(long)]
         x_zero: bool,
+        /// Write `svmeta/v1` RTL semantic metadata JSON sidecar (RFC-000) to this path.
+        #[arg(long)]
+        emit_svmeta: Option<PathBuf>,
     },
     /// Run a JasperGold or VC Formal style Tcl script (or an interactive
     /// shell when no script is given).
@@ -337,6 +340,46 @@ fn in_house(isolate: bool) -> anyhow::Result<Vec<std::sync::Arc<dyn informal_eng
     Ok(informal_engines_ext::isolated::wrap(engines, &exe))
 }
 
+fn nextgen_engines() -> Vec<std::sync::Arc<dyn informal_engine::Engine>> {
+    let mut engines = informal_orbit::engines();
+    engines.extend(informal_split::engines());
+    engines.extend(informal_phase::engines());
+    engines.extend(informal_polysec::engines());
+    engines.extend(informal_swarm::nextgen_engines());
+    engines
+}
+
+/// Normalize bare paper/CLI engine aliases (`ic3`, `bmc`, `kind`, ...) to the
+/// canonical registered engine name when matching `--only`.
+fn engine_matches_filter(engine_name: &str, filter: &str) -> bool {
+    if engine_name == filter {
+        return true;
+    }
+    let canonical = match filter {
+        "bmc" => "informal-bmc",
+        "bmc-s10" => "informal-bmc-10",
+        "bmc-s65" => "informal-bmc-65",
+        "kind" => "informal-kind",
+        "kind-inv" => "informal-kind-ic3",
+        "ic3" => "informal-ic3",
+        "ic3-mt" => "informal-ic3-mt",
+        "gla" => "informal-gla",
+        "ic3-inn" => "informal-ic3-inn",
+        "imc" => "informal-imc",
+        "fcar" => "informal-car",
+        "bcar" => "informal-bcar",
+        "bdd" => "informal-bdd",
+        "klive" => "informal-klive",
+        "rlive" => "informal-rlive",
+        "swarm" => "informal-swarm",
+        "wbmc" => "informal-wbmc",
+        "wkind" => "informal-wkind",
+        "ic3sa" => "informal-ic3sa",
+        _ => return false,
+    };
+    engine_name == canonical
+}
+
 fn load_engines(
     path: Option<&Path>,
     only: &[String],
@@ -345,7 +388,8 @@ fn load_engines(
     let mut engines = informal_engines_ext::load_or_default(path)?;
     engines.extend(in_house(isolate)?);
     if !only.is_empty() {
-        engines.retain(|e| only.iter().any(|n| n == e.name()));
+        engines.extend(nextgen_engines());
+        engines.retain(|e| only.iter().any(|n| engine_matches_filter(e.name(), n)));
         if engines.is_empty() {
             bail!(
                 "none of {only:?} is defined in {}",
@@ -723,7 +767,9 @@ fn main() -> anyhow::Result<()> {
             skip_initial_checks,
             isunknown_is_false,
             x_zero,
+            emit_svmeta,
         } => {
+            let top_label = top.clone().unwrap_or_else(|| "top".into());
             let req = informal_svlang::Request {
                 files,
                 top,
@@ -745,6 +791,13 @@ fn main() -> anyhow::Result<()> {
             }
             if !l.ok {
                 bail!("{}", l.errors.join("\n"));
+            }
+            if let Some(meta_path) = emit_svmeta {
+                let model = informal_ir::parse(&l.btor2)
+                    .context("parsing lowered Btor2 for svmeta/v1 extraction")?;
+                let meta = informal_ir::extract_from_btor2(top_label, &model, l.btor2.as_bytes());
+                meta.save_file(&meta_path)
+                    .with_context(|| format!("writing svmeta to {}", meta_path.display()))?;
             }
             print!("{}", l.btor2);
         }

@@ -586,12 +586,17 @@ pub(in crate::compat) fn check_ag(s: &mut Session, a: &[String]) -> Result<Value
         s.ag = crate::ag::AgState::default();
         return Ok(().into());
     }
+    let mut env_added = false;
     for env_a in a.all("-env_assume") {
         for tok in env_a[0].split([',', ' ']).filter(|t| !t.is_empty()) {
+            env_added = true;
             if !s.ag.env_assumes.iter().any(|x| x == tok) {
                 s.ag.env_assumes.push(tok.to_string());
             }
         }
+    }
+    if env_added && !a.flag("-add") && !a.flag("-check") && !a.flag("-prove") && !a.flag("-report") {
+        return Ok(Value::List(s.ag.env_assumes.clone()));
     }
     if a.flag("-add") {
         let name = a
@@ -624,6 +629,8 @@ pub(in crate::compat) fn check_ag(s: &mut Session, a: &[String]) -> Result<Value
             guarantees: split_list("-guarantees"),
             registered_outputs: !a.flag("-combinational"),
             status: crate::ag::AgBlockStatus::Unprocessed,
+            certified_props: 0,
+            traces: Vec::new(),
         };
         s.ag.blocks.retain(|b| b.name != name);
         s.ag.blocks.push(blk);

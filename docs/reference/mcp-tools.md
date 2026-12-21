@@ -331,13 +331,14 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 
 - **Availability:** `propose` (waits for approval) / `auto` (applied immediately); hidden in `read-only`
 - **Mutates session:** yes (by mode)
-- **Reply schema:** `informal.cov/1`
+- **Reply schema:** `object`
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `action` | enum (`init` \| `measure` \| `list` \| `clear`) | yes |  |
 | `models` | array\<string\> | no |  |
 | `proof_core` | boolean | no | Use minimal proof-core COI on proven assertions |
+| `rationale` | string | no | Why (optional in propose mode) |
 
 ### `check_conn`
 
@@ -345,12 +346,13 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 
 - **Availability:** `propose` (waits for approval) / `auto` (applied immediately); hidden in `read-only`
 - **Mutates session:** yes (by mode)
-- **Reply schema:** `informal.conn/1`
+- **Reply schema:** `object`
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `action` | enum (`load` \| `prove` \| `list` \| `clear`) | yes |  |
 | `file` | string | no | Connectivity CSV path below the workspace root (for load) |
+| `rationale` | string | no | Why (optional in propose mode) |
 
 ### `check_xprop`
 
@@ -358,11 +360,12 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 
 - **Availability:** `propose` (waits for approval) / `auto` (applied immediately); hidden in `read-only`
 - **Mutates session:** yes (by mode)
-- **Reply schema:** `informal.xprop/1`
+- **Reply schema:** `object`
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `action` | enum (`init` \| `prove` \| `list` \| `clear`) | yes |  |
+| `rationale` | string | no | Why (optional in propose mode) |
 | `targets` | array\<string\> | no |  |
 | `to` | array\<string\> | no | Explicit sink signals to check |
 | `x_sources` | array\<string\> | no | Additional signals allowed to diverge with X |
@@ -373,7 +376,7 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 
 - **Availability:** `propose` (waits for approval) / `auto` (applied immediately); hidden in `read-only`
 - **Mutates session:** yes (by mode)
-- **Reply schema:** `informal.spv/1`
+- **Reply schema:** `object`
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -381,6 +384,7 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 | `cond` | string | no | Optional SystemVerilog guard expression |
 | `from` | array\<string\> | no | Secret/tainted source signals |
 | `name` | string | no | Rule name (optional for create) |
+| `rationale` | string | no | Why (optional in propose mode) |
 | `to` | array\<string\> | no | Untrusted/observable sink signals |
 
 ### `check_sec`
@@ -389,7 +393,7 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 
 - **Availability:** `propose` (waits for approval) / `auto` (applied immediately); hidden in `read-only`
 - **Mutates session:** yes (by mode)
-- **Reply schema:** `informal.sec/1`
+- **Reply schema:** `object`
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -400,6 +404,7 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 | `imp_top` | string | no | Optional implementation top module name |
 | `latency` | integer | no | Additional pipeline cycles in imp relative to spec |
 | `lec` | boolean | no | Combinational keypoint LEC mode instead of sequential SEC |
+| `rationale` | string | no | Why (optional in propose mode) |
 | `reset` | string | no | Active-high in-reset expression (e.g. `!rst_n`) |
 | `spec_files` | array\<string\> | no | Spec SystemVerilog file paths |
 | `spec_top` | string | no | Optional spec top module name |
@@ -411,7 +416,7 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 
 - **Availability:** `propose` (waits for approval) / `auto` (applied immediately); hidden in `read-only`
 - **Mutates session:** yes (by mode)
-- **Reply schema:** `informal.csr/1`
+- **Reply schema:** `object`
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -419,6 +424,7 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 | `addr` | string | no | Optional CSR address signal override |
 | `file` | string | no | Path to HJSON, JSON, CSV, or UVM RAL `.sv` file (required for `load`) |
 | `prefix` | string | no | Optional RTL register/field signal prefix (e.g. `u_reg.`) |
+| `rationale` | string | no | Why (optional in propose mode) |
 | `rdata` | string | no | Optional CSR read-data signal override |
 | `re` | string | no | Optional CSR read-enable expression override |
 | `wdata` | string | no | Optional CSR write-data signal override |
@@ -430,7 +436,7 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 
 - **Availability:** `propose` (waits for approval) / `auto` (applied immediately); hidden in `read-only`
 - **Mutates session:** yes (by mode)
-- **Reply schema:** `informal.protocol/1`
+- **Reply schema:** `object`
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -438,6 +444,7 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 | `name` | string | no | Optional VIP prefix name |
 | `prefix` | string | no | Optional RTL bus signal prefix |
 | `protocol` | enum (`tlul` \| `axi4lite` \| `apb`) | no | Required when action is `create` |
+| `rationale` | string | no | Why (optional in propose mode) |
 | `role` | enum (`master` \| `slave` \| `monitor`) | no | Default: `slave` |
 
 ### `load_upf`

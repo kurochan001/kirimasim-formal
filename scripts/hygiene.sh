@@ -24,10 +24,8 @@ fi
 # informal-mcp/src, FormalApps).
 is_exempt_rs() {
     case "$1" in
-        crates/informal-bmc/src/ic3.rs|\
-        crates/informal-bmc/src/certify.rs|\
-        crates/informal-bmc/src/certificate.rs|\
-        crates/informal-sat/src/mini.rs|\
+        engines/bit/bmc/src/ic3.rs|\
+        engines/core/sat/src/mini.rs|\
         crates/informal-cli/src/main.rs|\
         crates/informal-session/src/complexity.rs|\
         crates/informal-app-csr/src/csr.rs|\
@@ -58,7 +56,7 @@ while IFS= read -r -d '' f; do
         echo "hygiene: Rust file exceeds 850 LOC limit ($lines): $f"
         bad=1
     fi
-done < <(find crates -type f -name '*.rs' -not -path '*/target/*' -print0)
+done < <(find crates engines -type f -name '*.rs' -not -path '*/target/*' -print0)
 
 if [ -d ui/src ]; then
     while IFS= read -r -d '' f; do

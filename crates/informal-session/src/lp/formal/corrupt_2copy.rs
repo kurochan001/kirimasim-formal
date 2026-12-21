@@ -365,6 +365,21 @@ fn classify_corruption_cex(
     if let Some(c) = pa
         .crossings
         .iter()
+        .find(|c| c.ls_divergence_node.is_some_and(|dn| cone.contains(&dn)))
+    {
+        return (
+            "LP_LS_CORRUPTION",
+            Some(c.src_domain_name.clone()),
+            Some(c.dst_domain_name.clone()),
+            format!(
+                "voltage-crossing corruption on `{}` ({} -> {}) propagates to output `{out_name}`",
+                c.signal, c.src_domain_name, c.dst_domain_name
+            ),
+        );
+    }
+    if let Some(c) = pa
+        .crossings
+        .iter()
         .find(|c| !c.has_iso && c.divergence_node.is_some_and(|dn| cone.contains(&dn)))
     {
         return (

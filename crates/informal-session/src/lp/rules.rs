@@ -396,6 +396,12 @@ pub const RULES: &[LpRuleMeta] = &[
         default_severity: LpSeverity::Error,
         summary: "Simultaneous power-switch ramp exceeds UPF 3.1 inrush current or concurrency limit",
     },
+    LpRuleMeta {
+        id: "LP_LS_CORRUPTION",
+        stage: LpStage::Formal,
+        default_severity: LpSeverity::Error,
+        summary: "Cross-voltage domain crossing lacks a valid powered level shifter",
+    },
 ];
 
 pub fn lookup_rule(id: &str) -> Option<&'static LpRuleMeta> {

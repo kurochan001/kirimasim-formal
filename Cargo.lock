@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "informal-aig"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-ir",
@@ -608,14 +608,14 @@ dependencies = [
 
 [[package]]
 name = "informal-app-conn"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-session",
 ]
 
 [[package]]
 name = "informal-app-csr"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-app-conn",
  "informal-session",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "informal-app-protocol"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-app-conn",
  "informal-session",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bdd"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bench"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-engine",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bitwuzla"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -669,7 +669,32 @@ dependencies = [
 
 [[package]]
 name = "informal-bmc"
-version = "0.2.1"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-cert",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "informal-car"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+]
+
+[[package]]
+name = "informal-cert"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -681,19 +706,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "informal-car"
-version = "0.2.1"
-dependencies = [
- "anyhow",
- "informal-aig",
- "informal-bmc",
- "informal-engine",
- "informal-sat",
-]
-
-[[package]]
 name = "informal-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -711,7 +725,11 @@ dependencies = [
  "informal-ir",
  "informal-liveness",
  "informal-mcp",
+ "informal-orbit",
+ "informal-phase",
+ "informal-polysec",
  "informal-sat",
+ "informal-split",
  "informal-svlang",
  "informal-swarm",
  "informal-tcl",
@@ -721,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "informal-compat"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-app-conn",
  "informal-app-csr",
@@ -737,8 +755,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-cone"
+version = "0.3.0"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-debug"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-ir",
  "informal-session",
@@ -748,17 +777,18 @@ dependencies = [
 
 [[package]]
 name = "informal-engine"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-ir",
+ "informal-pulse",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "informal-engines-ext"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -772,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "informal-fpv"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -797,8 +827,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-hotcut"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-hwmcc"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -816,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "informal-ic3"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -827,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "informal-imc"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -838,15 +881,26 @@ dependencies = [
 
 [[package]]
 name = "informal-ir"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
+ "serde_json",
+ "sha2",
  "thiserror 1.0.69",
 ]
 
 [[package]]
+name = "informal-kind"
+version = "0.3.0"
+dependencies = [
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+]
+
+[[package]]
 name = "informal-liberty"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "thiserror 1.0.69",
@@ -854,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "informal-liveness"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -865,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "informal-llm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -880,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "informal-mcp"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-bmc",
  "informal-engine",
@@ -893,23 +947,87 @@ dependencies = [
 ]
 
 [[package]]
-name = "informal-sat"
-version = "0.2.1"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "informal-session"
-version = "0.2.1"
+name = "informal-orbit"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
  "informal-bmc",
  "informal-engine",
  "informal-ir",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
+name = "informal-phase"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
+name = "informal-polysec"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-engine",
+ "informal-ir",
+ "serde",
+]
+
+[[package]]
+name = "informal-pulse"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "informal-repair"
+version = "0.3.0"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "informal-sat"
+version = "0.3.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "informal-session"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-cone",
+ "informal-engine",
+ "informal-hotcut",
+ "informal-ir",
  "informal-liberty",
+ "informal-polysec",
+ "informal-repair",
+ "informal-sat",
  "informal-svlang",
+ "informal-taint",
  "informal-trace",
  "informal-upf",
  "libc",
@@ -918,8 +1036,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-split"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-svlang"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-ir",
  "informal-liberty",
@@ -932,22 +1063,35 @@ dependencies = [
 
 [[package]]
 name = "informal-swarm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
  "informal-bmc",
  "informal-engine",
  "informal-sat",
+ "serde",
+]
+
+[[package]]
+name = "informal-taint"
+version = "0.3.0"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "informal-tcl"
-version = "0.2.1"
+version = "0.3.0"
 
 [[package]]
 name = "informal-trace"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -955,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "informal-upf"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "informal-sat",
  "informal-tcl",

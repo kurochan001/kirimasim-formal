@@ -1,0 +1,17 @@
+[package]
+name = "informal-taint"
+description = "Static forward taint-cone slicer for selective 2-copy X-Prop and SPV (RFC-007a)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+informal-ir.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+informal-aig.workspace = true
+informal-bmc.workspace = true
+informal-sat.workspace = true

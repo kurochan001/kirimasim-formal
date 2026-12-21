@@ -39,6 +39,18 @@ nav = [
     { "04 — Formal Apps Suite" = "labs/04-formal-apps.md" },
     { "05 — CI, Certificates & Signoff" = "labs/05-integration-and-signoff.md" },
   ] },
+  { "Engine RFCs" = [
+    { "Roadmap Overview" = "rfcs/README.md" },
+    { "RFC-000: svmeta/v1 & Layout" = "rfcs/RFC-000-svmeta-and-engine-layout.md" },
+    { "RFC-001: Orbit-IC3" = "rfcs/RFC-001-orbit-ic3.md" },
+    { "RFC-002: Split-IC3" = "rfcs/RFC-002-split-ic3.md" },
+    { "RFC-003: DiffRepair" = "rfcs/RFC-003-diff-repair.md" },
+    { "RFC-004: PhaseFold" = "rfcs/RFC-004-phase-fold.md" },
+    { "RFC-005: IC3-Sim" = "rfcs/RFC-005-ic3-sim.md" },
+    { "RFC-006: Pulse" = "rfcs/RFC-006-pulse.md" },
+    { "RFC-007: Cone-IC3 & TaintSlice" = "rfcs/RFC-007-cone-ic3-and-taint-slice.md" },
+    { "RFC-008: HotCut & PolySEC" = "rfcs/RFC-008-hotcut-and-polysec.md" },
+  ] },
   { "Deep Dives & Internals" = [
     { "FPV Shell Deep Dive" = "fpv-shell.md" },
     { "AI Interface Architecture" = "ai-interface.md" },

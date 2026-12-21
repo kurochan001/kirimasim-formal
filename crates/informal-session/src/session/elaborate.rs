@@ -588,6 +588,17 @@ impl Session {
                     self.design.top.as_deref(),
                 )?;
             }
+            if !self.memory_abstractions.is_empty() {
+                self.log(&format!(
+                    "memory abstractions active in this model: {}. A proof holds for the design; a counterexample may use an untracked-address read value",
+                    crate::complexity::format_memory_abstractions(&self.memory_abstractions)
+                ));
+                btor2 = crate::complexity::apply_memory_abstractions(
+                    &btor2,
+                    &self.memory_abstractions,
+                    self.design.top.as_deref(),
+                )?;
+            }
             Ok((btor2, l.properties))
         } else {
             Err(format!("svlang: {}", l.errors.join("; ")))

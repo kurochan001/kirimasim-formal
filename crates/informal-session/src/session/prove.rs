@@ -627,10 +627,15 @@ impl Session {
                 r.depth = Some(*d);
             }
         }
-        let winner_cert_owned =
-            matches!(status, Status::Proven { .. } | Status::Unreachable { .. })
-                .then(|| o.winner.as_ref().and_then(|w| w.certificate.clone()))
-                .flatten();
+        let winner_cert_owned = matches!(
+            status,
+            Status::Proven { .. }
+                | Status::Unreachable { .. }
+                | Status::Cex { .. }
+                | Status::Covered { .. }
+        )
+        .then(|| o.winner.as_ref().and_then(|w| w.certificate.clone()))
+        .flatten();
         let winner_cert = o.winner.as_ref().and_then(|w| w.certificate.as_ref());
         let mut stats =
             crate::stats::ProofStats::of_run(&status, &runs, o.wall_ms, winner_cert, usage);

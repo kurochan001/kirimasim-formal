@@ -1,6 +1,8 @@
 //! Additional IEEE 1800-2023 semantic checks and opt-in formal lowering helpers
 //! in `informal-svlang`:
 //! - Duplicate `default clocking` rejection per scope (IEEE 1800-2023 §14.12).
+//! - Procedural checker enabling-condition propagation from enclosing `if`/`else`
+//!   control flow (IEEE 1800-2023 §17.3.2).
 //! - Opt-in cycle-0 verification of immediate checks inside `initial` blocks
 //!   (`set_lowering verify_initial_checks on`).
 
@@ -305,6 +307,228 @@ pub(crate) fn initial_time0_checks(
             clock: cur_clk,
             loc,
         });
+    }
+    Ok(())
+}
+
+/// Propagates enclosing procedural `if`/`else` enabling conditions onto concurrent
+/// properties and immediate checks inside procedurally instantiated `checker`s
+/// (IEEE 1800-2023 §17.3.2).
+pub(crate) fn procedural_checker_enables(
+    comp: &svlang::Compilation,
+    design: &svlang::ElaboratedDesign,
+    nl: &mut Netlist,
+) -> Result<(), String> {
+    use svlang::netlist::{NetOp, ValueId, ValueKind, ValueNode};
+    use svlang::{ElabItemKind, NodeId, SyntaxKind};
+
+    fn walk_stmt(
+        t: &svlang::Tree,
+        node: NodeId,
+        conds: &mut Vec<String>,
+        out: &mut Vec<(String, String)>,
+    ) {
+        match t.kind(node) {
+            SyntaxKind::IfStmt => {
+                let kids: Vec<NodeId> = t
+                    .children(node)
+                    .filter(|&c| !matches!(t.kind(c), SyntaxKind::Attribute | SyntaxKind::StmtLabel))
+                    .collect();
+                if kids.len() >= 2 {
+                    let cond_txt = t.bare_text(kids[0]).trim().to_string();
+                    if !cond_txt.is_empty() {
+                        conds.push(format!("({cond_txt})"));
+                        walk_stmt(t, kids[1], conds, out);
+                        conds.pop();
+                        if let Some(&else_n) = kids.get(2) {
+                            conds.push(format!("!({cond_txt})"));
+                            walk_stmt(t, else_n, conds, out);
+                            conds.pop();
+                        }
+                        return;
+                    }
+                }
+            }
+            SyntaxKind::Instantiation => {
+                if !conds.is_empty() {
+                    let expr = conds.join(" && ");
+                    for inst_n in t
+                        .children(node)
+                        .filter(|&c| t.kind(c) == SyntaxKind::Instance)
+                    {
+                        if let Some(nm_n) = t.child(inst_n, SyntaxKind::Name) {
+                            let raw_owned = t.bare_text(nm_n);
+                            let raw = raw_owned.trim();
+                            let name = raw.strip_prefix('\\').unwrap_or(raw);
+                            if !name.is_empty() {
+                                out.push((name.to_string(), expr.clone()));
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+        for ch in t.children(node) {
+            walk_stmt(t, ch, conds, out);
+        }
+    }
+
+    let checker_paths: std::collections::HashSet<&str> = design
+        .instances
+        .iter()
+        .filter(|i| i.is_checker)
+        .map(|i| i.path.as_str())
+        .collect();
+    if checker_paths.is_empty() {
+        return Ok(());
+    }
+
+    let mut guards: Vec<(String, String, String)> = Vec::new();
+    for inst in &design.instances {
+        for item in &inst.items {
+            if item.kind != ElabItemKind::ProceduralBlock {
+                continue;
+            }
+            let Some(t) = comp.trees().get(item.tree) else {
+                continue;
+            };
+            let mut conds = Vec::new();
+            let mut found = Vec::new();
+            walk_stmt(t, item.node, &mut conds, &mut found);
+            for (inst_name, cond_expr) in found {
+                let candidate = if item.scope_prefix.is_empty() {
+                    format!("{}.{inst_name}", inst.path)
+                } else {
+                    let scoped = format!("{}.{}.{inst_name}", inst.path, item.scope_prefix);
+                    if checker_paths.contains(scoped.as_str()) {
+                        scoped
+                    } else {
+                        format!("{}.{inst_name}", inst.path)
+                    }
+                };
+                if checker_paths.contains(candidate.as_str()) {
+                    guards.push((inst.path.clone(), candidate, cond_expr));
+                }
+            }
+        }
+    }
+
+    if guards.is_empty() {
+        return Ok(());
+    }
+
+    let mut mutated_values = false;
+    for (parent_scope, checker_path, cond_expr) in guards {
+        let mut arena = svlang::ExprArena::new();
+        let prop = comp
+            .bind_property_in_scope(design, &parent_scope, &format!("({cond_expr})"), &mut arena)
+            .map_err(|ds| {
+                format!(
+                    "procedural checker `{checker_path}` enable `{cond_expr}`: {}",
+                    ds.into_iter()
+                        .map(|d| d.message)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            })?;
+        let svlang::PropExpr::Seq(svlang::SeqExpr::Bool(e)) = prop.expr else {
+            continue;
+        };
+        let pairs = nl
+            .lower_external_property_with_trees(comp.trees(), design, &arena, &prop, false)
+            .map_err(|ds| {
+                format!(
+                    "procedural checker `{checker_path}` enable `{cond_expr}`: {}",
+                    ds.into_iter()
+                        .map(|d| d.message)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            })?;
+        let Some((_, raw_val)) = pairs.into_iter().find(|(id, _)| *id == e) else {
+            continue;
+        };
+        let en_1b = if nl.value(raw_val).width == 1 {
+            raw_val
+        } else {
+            let id = ValueId(nl.values.len() as u32);
+            let four = nl.value(raw_val).four_state;
+            nl.values.push(ValueNode {
+                id,
+                kind: ValueKind::Op {
+                    op: NetOp::RedOr,
+                    args: vec![raw_val],
+                },
+                width: 1,
+                signed: false,
+                four_state: four,
+                name: None,
+                loc: svlang::Loc::default(),
+            });
+            mutated_values = true;
+            id
+        };
+
+        let prefix = format!("{checker_path}.");
+        for (i, pname) in nl.property_names.iter().enumerate() {
+            if !pname.starts_with(&prefix) {
+                continue;
+            }
+            if i < nl.property_enables.len() {
+                nl.property_enables[i] = match nl.property_enables[i] {
+                    None => Some(en_1b),
+                    Some(prev) => {
+                        let id = ValueId(nl.values.len() as u32);
+                        let four = nl.value(prev).four_state || nl.value(en_1b).four_state;
+                        nl.values.push(ValueNode {
+                            id,
+                            kind: ValueKind::Op {
+                                op: NetOp::LogAnd,
+                                args: vec![prev, en_1b],
+                            },
+                            width: 1,
+                            signed: false,
+                            four_state: four,
+                            name: None,
+                            loc: svlang::Loc::default(),
+                        });
+                        mutated_values = true;
+                        Some(id)
+                    }
+                };
+            }
+        }
+        for ci in 0..nl.checks.len() {
+            let matches_prefix = nl.checks[ci].immediate
+                && nl.checks[ci]
+                    .label
+                    .as_deref()
+                    .is_some_and(|l| l.starts_with(&prefix) && !l.contains(':'));
+            if matches_prefix {
+                let prev = nl.checks[ci].enable;
+                let id = ValueId(nl.values.len() as u32);
+                let four = nl.value(prev).four_state || nl.value(en_1b).four_state;
+                nl.values.push(ValueNode {
+                    id,
+                    kind: ValueKind::Op {
+                        op: NetOp::LogAnd,
+                        args: vec![prev, en_1b],
+                    },
+                    width: 1,
+                    signed: false,
+                    four_state: four,
+                    name: None,
+                    loc: svlang::Loc::default(),
+                });
+                nl.checks[ci].enable = id;
+                mutated_values = true;
+            }
+        }
+    }
+    if mutated_values {
+        nl.toposort();
     }
     Ok(())
 }

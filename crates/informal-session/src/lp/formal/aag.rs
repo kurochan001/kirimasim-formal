@@ -12,15 +12,22 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use informal_engine::{LemmaHub, Verdict};
-use informal_svlang::struct_graph::StructuralGraph;
-use informal_upf::{PowerDomainId, ResolvedPowerIntent};
+use informal_svlang::struct_graph::{split_crossing_group_by_cuts, NetSegId, StructuralGraph};
+use informal_upf::{
+    LsRequirement, LsRule, PowerDomainId, PstSat, ResolvedPowerIntent, StrategyMatch,
+};
 
-use super::iso_ret_models::{build_pa_model, PaMode, PaModel};
+use super::iso_ret_models::{
+    build_pa_model, match_ls_for_crossing, strip_top_prefix, PaMode, PaModel,
+};
 use super::pa_instrument::{inject_lp_domain_trace_signals, sanitize_sym};
-use super::power_expr::{extract_domain_controls, normalize_sva_signal, switch_on_expr, BoolExpr};
+use super::power_expr::{
+    extract_domain_controls, ls_supplies_on_expr, ls_uncovered_voltage_expr, normalize_sva_signal,
+    switch_on_expr, BoolExpr,
+};
 use crate::app_runner::{run_app_target, AppRunOpts};
 use crate::lp::rules::lookup_rule;
-use crate::lp::static_rtl::assign_cell_domains;
+use crate::lp::static_rtl::{assign_cell_domains, collect_strategy_slice_cuts};
 use crate::lp::{LpSeverity, LpStatus, LpViolation};
 use crate::miter::{build_miter_btor2, parse_full_model, MiterSpec};
 use crate::session::{Kind, Property, Session, Status, EMBEDDED};
@@ -147,18 +154,34 @@ pub fn run_aag(
             .ret_restore_expr
             .as_ref()
             .map(|e| e.to_sva(&ctrl.scope, top_ref));
+        let ret_bk_sva = ctrl
+            .ret_backup_on_expr
+            .as_ref()
+            .map(|e| e.to_sva(&ctrl.scope, top_ref));
 
         if let Some(ref save) = save_sva {
-            let cond = match &iso_sva {
-                Some(iso) => format!("(({on_sva}) && ({iso}))"),
-                None => format!("({on_sva})"),
-            };
+            let mut reqs = vec![format!("({on_sva})")];
+            if let Some(ref iso) = iso_sva {
+                reqs.push(format!("({iso})"));
+            }
+            if let Some(ref bk) = ret_bk_sva {
+                reqs.push(format!("({bk})"));
+            }
             try_add(
                 s,
                 Kind::Assert,
                 format!("lp_ret_save_order_{dom}"),
-                format!("({save}) |-> {cond}"),
+                format!("({save}) |-> ({})", reqs.join(" && ")),
             );
+            if let Some(ref sc_e) = ctrl.ret_save_cond_expr {
+                let sc_sva = sc_e.to_sva(&ctrl.scope, top_ref);
+                try_add(
+                    s,
+                    Kind::Assert,
+                    format!("lp_ret_save_cond_{dom}"),
+                    format!("({save}) |-> ({sc_sva})"),
+                );
+            }
         }
 
         if let Some(ref restore) = restore_sva {
@@ -169,11 +192,33 @@ pub fn run_aag(
             if let Some(ref iso) = iso_sva {
                 reqs.push(format!("({iso})"));
             }
+            if let Some(ref bk) = ret_bk_sva {
+                reqs.push(format!("({bk})"));
+            }
             try_add(
                 s,
                 Kind::Assert,
                 format!("lp_ret_restore_order_{dom}"),
                 format!("({restore}) |-> ({})", reqs.join(" && ")),
+            );
+            if let Some(ref rc_e) = ctrl.ret_restore_cond_expr {
+                let rc_sva = rc_e.to_sva(&ctrl.scope, top_ref);
+                try_add(
+                    s,
+                    Kind::Assert,
+                    format!("lp_ret_restore_cond_{dom}"),
+                    format!("({restore}) |-> ({rc_sva})"),
+                );
+            }
+        }
+
+        if let Some(ref hc_e) = ctrl.ret_hold_cond_expr {
+            let hc_sva = hc_e.to_sva(&ctrl.scope, top_ref);
+            try_add(
+                s,
+                Kind::Assert,
+                format!("lp_ret_hold_cond_{dom}"),
+                format!("(!({on_sva})) |-> ({hc_sva})"),
             );
         }
 
@@ -186,16 +231,23 @@ pub fn run_aag(
             );
         }
 
-        // Async reset cleanliness for retained registers in this domain.
+        // Async reset cleanliness for retained registers in this domain (during shutoff, save, or restore).
         if save_sva.is_some() || restore_sva.is_some() {
             if let Some(rst_active_sva) =
                 collect_domain_async_reset_sva(graph, &cell_domain, ctrl.pd_id, top_ref)
             {
+                let mut guard_terms = vec![format!("(!({on_sva}))")];
+                if let Some(ref save) = save_sva {
+                    guard_terms.push(format!("({save})"));
+                }
+                if let Some(ref restore) = restore_sva {
+                    guard_terms.push(format!("({restore})"));
+                }
                 try_add(
                     s,
                     Kind::Assert,
                     format!("lp_ret_async_rst_clean_{dom}"),
-                    format!("(!({on_sva})) |-> (!({rst_active_sva}))"),
+                    format!("({}) |-> (!({rst_active_sva}))", guard_terms.join(" || ")),
                 );
             }
         }
@@ -336,6 +388,113 @@ pub fn run_aag(
         }
     }
 
+    // 2c. Formal level-shifter crossing proofs (voltage-crossing direction & shifter supply ON).
+    {
+        let raw_edges = graph.extract_crossings(&|c| cell_domain[c.0 as usize].map(|d| d.0));
+        let groups = graph.group_crossings(&raw_edges);
+        let mut pst_sat = PstSat::build(resolved, informal_upf::DEFAULT_VOLTAGE_TOL_UV);
+        let mut seen_ls_cross: HashSet<(PowerDomainId, PowerDomainId, NetSegId, NetSegId)> =
+            HashSet::new();
+
+        for group in &groups {
+            let ls_cuts = collect_strategy_slice_cuts(graph, resolved, group, false);
+            for sub in split_crossing_group_by_cuts(graph, group, &ls_cuts) {
+                let (Some(src_pd), Some(dst_pd)) = (
+                    cell_domain[sub.src_cell.0 as usize],
+                    cell_domain[sub.dst_cell.0 as usize],
+                ) else {
+                    continue;
+                };
+                if src_pd == dst_pd {
+                    continue;
+                }
+                let (Some(src_ss), Some(dst_ss)) =
+                    (resolved.primary_ss(src_pd), resolved.primary_ss(dst_pd))
+                else {
+                    continue;
+                };
+                if resolved.same_supply_class(src_ss, dst_ss) {
+                    continue;
+                }
+                let ls_req =
+                    pst_sat.voltage_relation(src_ss, dst_ss, informal_upf::DEFAULT_VOLTAGE_TOL_UV);
+                if !matches!(
+                    ls_req,
+                    LsRequirement::HighToLow { .. }
+                        | LsRequirement::LowToHigh { .. }
+                        | LsRequirement::Both { .. }
+                ) {
+                    continue;
+                }
+                if !seen_ls_cross.insert((src_pd, dst_pd, sub.src_base_net, sub.dst_base_net)) {
+                    continue;
+                }
+
+                let ls_match = match_ls_for_crossing(graph, resolved, src_pd, dst_pd, &sub);
+                if matches!(ls_match, StrategyMatch::Suppressed(_)) {
+                    continue;
+                }
+
+                let src_ctrl = controls.iter().find(|c| c.pd_id == src_pd);
+                let dst_ctrl = controls.iter().find(|c| c.pd_id == dst_pd);
+                let src_on = src_ctrl
+                    .and_then(|c| c.on_expr.clone())
+                    .unwrap_or(BoolExpr::ConstBool(true));
+                let dst_on = dst_ctrl
+                    .and_then(|c| c.on_expr.clone())
+                    .unwrap_or(BoolExpr::ConstBool(true));
+                let mut active = BoolExpr::and(src_on, dst_on);
+                if let Some(iso_e) = src_ctrl.and_then(|c| c.iso_active_expr.clone()) {
+                    active = BoolExpr::and(active, iso_e.not());
+                }
+
+                let mut bad_terms = Vec::new();
+                match ls_match {
+                    StrategyMatch::Suppressed(_) => {}
+                    StrategyMatch::None => {
+                        if let Some(uncov) = ls_uncovered_voltage_expr(
+                            resolved,
+                            src_ss,
+                            dst_ss,
+                            None,
+                            informal_upf::DEFAULT_VOLTAGE_TOL_UV,
+                        ) {
+                            bad_terms.push(BoolExpr::and(active.clone(), uncov));
+                        }
+                    }
+                    StrategyMatch::Matched(ls) => {
+                        let rule = ls.rule.or(Some(LsRule::Both));
+                        if let Some(uncov) = ls_uncovered_voltage_expr(
+                            resolved,
+                            src_ss,
+                            dst_ss,
+                            rule,
+                            informal_upf::DEFAULT_VOLTAGE_TOL_UV,
+                        ) {
+                            bad_terms.push(BoolExpr::and(active.clone(), uncov));
+                        }
+                        if let Some(sup_on) = ls_supplies_on_expr(resolved, ls) {
+                            bad_terms.push(BoolExpr::and(active.clone(), sup_on.not()));
+                        }
+                    }
+                }
+
+                let src_net = graph.net(sub.src_base_net);
+                let sig_label = sanitize_sym(strip_top_prefix(&src_net.full_path, top_ref));
+                let prop_expr = match BoolExpr::any_of(bad_terms) {
+                    Some(bad) => format!("!({})", bad.to_sva("", top_ref)),
+                    None => "1'b1".to_string(),
+                };
+                try_add(
+                    s,
+                    Kind::Assert,
+                    format!("lp_ls_crossing_{sig_label}"),
+                    prop_expr,
+                );
+            }
+        }
+    }
+
     // 3. Prove SVA AAG properties in `LowPower`.
     if !added_indices.is_empty() {
         s.prove(&added_indices)
@@ -376,6 +535,8 @@ pub fn run_aag(
                     "LP_PST_ILLEGAL_REACHED"
                 } else if prop_name.contains("lp_inrush_") {
                     "LP_INRUSH_BUDGET"
+                } else if prop_name.contains("lp_ls_crossing_") {
+                    "LP_LS_CORRUPTION"
                 } else {
                     "LP_PMU_SEQ_FAIL"
                 };

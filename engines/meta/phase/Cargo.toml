@@ -1,0 +1,15 @@
+[package]
+name = "informal-phase"
+description = "Automated symbolic phase splitting and generalized period-p phase folding (RFC-004)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+informal-aig.workspace = true
+informal-bmc.workspace = true
+informal-engine.workspace = true
+informal-sat.workspace = true
+serde.workspace = true

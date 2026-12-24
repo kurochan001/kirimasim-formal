@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 762" width="1080" height="762" xml:lang="en" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 768" width="1080" height="768" xml:lang="en" role="img" aria-labelledby="title desc">
   <!-- SPDX-License-Identifier: Apache-2.0 -->
   <title id="title">The kirimasim series</title>
-  <desc id="desc">kirima-meta tracks eleven repositories. UNR reads simulation coverage and can run both formal checkers. The shared tests compare their results and replay counterexamples in kirimasim.</desc>
+  <desc id="desc">kirima-meta tracks 17 repositories. The diagram shows the 14 around formal verification and leaves out three for UVM and VS Code. UNR reads simulation coverage and can run both formal checkers. The shared tests compare their results and replay counterexamples in kirimasim.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
       <path d="M0 0L10 5L0 10Z" fill="#476274"/>
@@ -19,15 +19,15 @@
     .blue { fill: #235993; }
     .line { fill: none; stroke: #476274; stroke-width: 2.4; stroke-linejoin: round; marker-end: url(#arrow); }
   </style>
-  <rect x="1" y="1" width="1078" height="760" rx="15" fill="#fcfdfb" stroke="#cdd8d9" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1078" height="766" rx="15" fill="#fcfdfb" stroke="#cdd8d9" stroke-width="1.5"/>
   <path d="M27 24v25" stroke="#007d69" fill="none" stroke-width="4"/>
   <text x="42" y="46" text-anchor="start" class="title">The kirimasim series</text>
   <text x="1052" y="44" text-anchor="end" class="note">Arrows point to the tools or outputs used.</text>
-  <rect x="16" y="68" width="1048" height="421" rx="14" fill="#f5fbf9" stroke="#208174" stroke-width="2"/>
+  <rect x="16" y="68" width="1048" height="684" rx="14" fill="#f5fbf9" stroke="#208174" stroke-width="2"/>
   <text x="37" y="101" text-anchor="start" class="label teal">kirima-meta</text>
-  <text x="1040" y="100" text-anchor="end" class="note teal">Revisions, builds and reviews for 11 repositories</text>
-  <rect x="16" y="515" width="1048" height="229" rx="14" fill="#f5f8fd" stroke="#b2c9e3" stroke-width="1.5"/>
-  <text x="1040" y="548" text-anchor="end" class="strong blue">Formal verification  ·  outside kirima-meta</text>
+  <text x="1040" y="100" text-anchor="end" class="note teal">Revisions, builds and reviews for 17 repositories (three for UVM and VS Code not shown)</text>
+  <rect x="24" y="515" width="1032" height="229" rx="12" fill="#f5f8fd" stroke="#b2c9e3" stroke-width="1.5"/>
+  <text x="1040" y="548" text-anchor="end" class="strong blue">Formal verification</text>
   <path class="line" d="M320 188H334V262H395"/>
   <path class="line" d="M540 228V183"/>
   <path class="line" d="M685 263H760"/>

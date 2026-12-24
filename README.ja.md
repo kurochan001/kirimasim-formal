@@ -19,10 +19,10 @@ kirimasim-formal は、同期 RTL に対して SystemVerilog のアサーショ�
 
 ## シリーズの全体構成
 
-[![kirimasim-unr が未達点を調べるために 2 方式の検査器を呼び出します。共通試験は両方式の結果を検算し、kirimasim で反例を再生できます。フォーマル検証の 3 リポジトリは kirima-meta の管理対象外です。](docs/diagrams/related-repositories.ja.svg)](docs/diagrams/related-repositories.ja.svg)
+[![kirimasim-unr が未達点を調べるために 2 方式の検査器を呼び出します。共通試験は両方式の結果を検算し、kirimasim で反例を再生できます。フォーマル検証の 3 リポジトリも kirima-meta の管理対象です。](docs/diagrams/related-repositories.ja.svg)](docs/diagrams/related-repositories.ja.svg)
 
-緑の枠内は [kirima-meta が版を管理する 11 リポジトリ](https://github.com/kurochan001/kirima-meta/blob/main/manifest.toml) です。
-下段のフォーマル検証用の 3 リポジトリは別に管理しています。
+緑の枠は [kirima-meta が版を管理する 17 リポジトリ](https://github.com/kurochan001/kirima-meta/blob/main/manifest.toml) の範囲です。
+この図では、UVM と VS Code の 3 リポジトリを省いています。
 
 | リポジトリ | 検証での役割 |
 | --- | --- |

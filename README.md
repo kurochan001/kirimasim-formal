@@ -20,10 +20,10 @@ with VCD waveforms for counterexamples and cover hits.
 
 ## The kirimasim series
 
-[![kirimasim-unr uses simulation coverage and calls the two formal checkers. The shared tests can replay counterexamples in kirimasim. The formal repositories sit outside the eleven repositories tracked by kirima-meta.](docs/diagrams/related-repositories.svg)](docs/diagrams/related-repositories.svg)
+[![kirimasim-unr uses simulation coverage and calls the two formal checkers. The shared tests can replay counterexamples in kirimasim. kirima-meta tracks the three formal repositories too.](docs/diagrams/related-repositories.svg)](docs/diagrams/related-repositories.svg)
 
-[**kirima-meta**](https://github.com/kurochan001/kirima-meta/blob/main/manifest.toml) tracks the eleven repositories inside the teal outline.
-The three formal verification repositories below it are maintained separately.
+[**kirima-meta**](https://github.com/kurochan001/kirima-meta/blob/main/manifest.toml) tracks 17 repositories, shown by the teal outline.
+The diagram leaves out three of them, for UVM and VS Code.
 
 | Repository | Role in verification |
 | --- | --- |

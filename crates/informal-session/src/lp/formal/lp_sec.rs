@@ -101,6 +101,7 @@ fn run_lp_equiv(s: &mut Session, lec: bool) -> Result<(), String> {
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
         strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
     };
     let spec_cd = informal_svlang::compile_cached(s.sec.spec_compiled.as_ref(), &base_spec)
@@ -128,6 +129,7 @@ fn run_lp_equiv(s: &mut Session, lec: bool) -> Result<(), String> {
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
         strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
     };
     let imp_cd = informal_svlang::compile_cached(s.sec.imp_compiled.as_ref(), &base_imp)

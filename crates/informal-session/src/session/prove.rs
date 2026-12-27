@@ -395,12 +395,13 @@ impl Session {
         };
         let has_justice = has("justice") > 0;
         let bads = has("bad") + usize::from(has_justice);
-        let plan = informal_engine::selector::plan_for_btor_with_effort(
+        let plan = informal_engine::selector::plan_for_btor_with_effort_and_slots(
             engines,
             &text,
             !self.engine_filter.is_empty(),
             effort,
             timeout,
+            max_slots_override,
         );
         if bads == 0 {
             let status = match kind {

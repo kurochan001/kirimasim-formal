@@ -8,7 +8,7 @@ use informal_engine::{LemmaHub, Verdict};
 use super::super::iso_ret_models::PaModel;
 use super::{push_formal_violation, reset_low_power_task, LOW_POWER_TASK};
 use crate::app_runner::{run_app_target, AppRunOpts};
-use crate::miter::{build_miter_btor2, parse_full_model, MiterSpec};
+use crate::miter::{build_miter_btor2, parse_full_model, GuardMode, MiterSpec};
 use crate::session::{Kind, Property, Session, Status};
 
 pub(super) fn prove_retention_preservation(s: &mut Session, pa: &PaModel) -> Result<(), String> {
@@ -63,6 +63,7 @@ pub(super) fn prove_retention_preservation(s: &mut Session, pa: &PaModel) -> Res
             tied_uninit_states: HashSet::new(),
             skip_steps,
             guard_ref: Some(guard_ref),
+            guard_mode: GuardMode::BothTrue,
             target: (reg.state_id as i64, reg.width, short.clone()),
             emit_trace_outputs: true,
         };

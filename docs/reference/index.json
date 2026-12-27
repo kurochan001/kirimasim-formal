@@ -720,11 +720,11 @@
     {
       "category": "environment_and_cache",
       "equivalent": "CLI: `informal lower --skip-initial-checks --isunknown-is-false --strict-case-eq`",
-      "example": "set_lowering blast_max_bits 8192",
+      "example": "set_lowering blast_max_bits 8192\nset_lowering transparent_async_reset on",
       "flavor": "common",
       "ignored_options": [],
       "name": "set_lowering",
-      "notes": "Boolean relaxation switches default to `off`; `blast_max_bits` defaults to `8192` and `async_progress` defaults to `on`. Changing `blast_max_bits` or `async_progress` keeps Tier-1 compilation warm and invalidates only Tier-2 lowering.",
+      "notes": "Boolean relaxation switches default to `off`; `blast_max_bits` defaults to `8192`, `async_progress` defaults to `on`, and `transparent_async_reset` defaults to `on`. Changing `blast_max_bits`, `async_progress`, or `transparent_async_reset` keeps Tier-1 compilation warm and invalidates only Tier-2 lowering.",
       "options": [
         {
           "desc": "Omit time-0 checks in `initial` blocks instead of rejecting them",
@@ -749,10 +749,14 @@
         {
           "desc": "Emit global tick-progress assumption for asynchronous clock groups (`on` by default)",
           "flag": "async_progress <on|off>"
+        },
+        {
+          "desc": "Model asynchronous reset registers transparently (`q = ite(arst, reset_val, state)`) so async reset takes effect on the asserting cycle (`on` by default; `off` uses registered-only 1-cycle-delayed reset)",
+          "flag": "transparent_async_reset <on|off>"
         }
       ],
-      "summary": "Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, and async clock progress",
-      "usage": "set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|strict_case_eq|async_progress [on|off] | blast_max_bits [N|off]]"
+      "summary": "Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, async clock progress, and transparent async reset",
+      "usage": "set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|strict_case_eq|async_progress|transparent_async_reset [on|off] | blast_max_bits [N|off]]"
     },
     {
       "category": "environment_and_cache",
@@ -823,14 +827,14 @@
       "flavor": "common",
       "ignored_options": [],
       "name": "set_prove_parallel",
-      "notes": "Call with no arguments to query the current setting. Concurrent workers share one canonical-symbol LemmaHub and preserve deterministic result ordering.",
+      "notes": "Call with no arguments to query the current setting. Concurrent workers share one canonical-symbol LemmaHub, honour RSS backpressure under `set_prove_max_memory`, and preserve deterministic result ordering.",
       "options": [
         {
           "desc": "Prove up to N independent properties concurrently under a shared CPU slot budget",
           "flag": "N"
         },
         {
-          "desc": "Automatically bound concurrent properties to host CPU slots (default)",
+          "desc": "Automatically bound concurrent properties to host CPU slots (default; caps liveness batches to 2)",
           "flag": "auto"
         },
         {
@@ -840,6 +844,27 @@
       ],
       "summary": "Configure bounded concurrent multi-property proving within a task",
       "usage": "set_prove_parallel [N|auto|off]"
+    },
+    {
+      "category": "proving_and_engines",
+      "equivalent": "CLI: `informal shell --mem-gb`",
+      "example": "set_prove_max_memory 4G\nset_prove_max_memory off",
+      "flavor": "common",
+      "ignored_options": [],
+      "name": "set_prove_max_memory",
+      "notes": "Call with no arguments to query the current budget. Above 65% usage, parallel multi-property dispatch applies RSS backpressure before launching new workers; above 80% usage, the portfolio sheds heavy engines by shed rank before stopping all engines.",
+      "options": [
+        {
+          "desc": "Soft memory budget with optional binary unit suffix (`4G`, `4096M`, `4GB`, `512MB`, `512K`, or plain bytes)",
+          "flag": "<size>"
+        },
+        {
+          "desc": "Disable the soft memory budget (`0`, `none`, or `unlimited`)",
+          "flag": "off"
+        }
+      ],
+      "summary": "Set a soft process-wide memory budget for in-process engines and parallel worker backpressure",
+      "usage": "set_prove_max_memory [size|off]"
     },
     {
       "category": "environment_and_cache",
@@ -1024,21 +1049,21 @@
     {
       "category": "formal_apps",
       "equivalent": "JasperGold X-Prop App (`check_xprop`)",
-      "example": "check_xprop -init -targets {outputs} -prove\ncheck_xprop -report",
+      "example": "check_xprop -init -targets {outputs} -prove\ncheck_xprop -init -to rd_data -cond rd_vld -prove -time_limit 10s\ncheck_xprop -report",
       "flavor": "common",
       "ignored_options": [
         "-bg",
         "-silent"
       ],
       "name": "check_xprop",
-      "notes": "Uses exact 2-copy self-composition (avoiding false mux X-pessimism).",
+      "notes": "Uses exact 2-copy self-composition (avoiding false mux X-pessimism). By default `-cond` checks both that the qualifier is X-clean and that the target is X-clean whenever the qualifier holds.",
       "options": [
         {
-          "desc": "Generate X-propagation targets (`-targets {outputs|flops|all}`, `-x_source`)",
+          "desc": "Initialize X-propagation targets (`-targets {outputs|control|memories|assertions|all}`, `-x_source`, `-cond`, `-cond_known_only`)",
           "flag": "-init"
         },
         {
-          "desc": "Observation targets: `outputs`, `flops`, `all`, or explicit signal list",
+          "desc": "Observation targets: `outputs`, `control`, `memories`, `assertions`, `all`, or explicit signal list",
           "flag": "-targets <list>"
         },
         {
@@ -1046,8 +1071,16 @@
           "flag": "-x_source / -source <list>"
         },
         {
-          "desc": "Explicit target signals to check for X reachability",
+          "desc": "Explicit target signals to check for X reachability (combine with `-cond` for per-target qualification)",
           "flag": "-to <signals>"
+        },
+        {
+          "desc": "Valid/enable qualifier expression; enforces `!isunknown(cond) && (cond |-> !isunknown(target))` globally (`-init`) or per target (`-to <sig> -cond <expr>`)",
+          "flag": "-cond <expr>"
+        },
+        {
+          "desc": "Opt-in waiver for X on `-cond` itself: check target divergence only when `cond` is `1` in both miter copies",
+          "flag": "-cond_known_only"
         },
         {
           "desc": "Prove all generated X-propagation checks",
@@ -1066,7 +1099,7 @@
           "flag": "-task <T>"
         },
         {
-          "desc": "Per-property time limit",
+          "desc": "Per-target time limit (e.g. `10s`, `500ms`)",
           "flag": "-time_limit <dur>"
         },
         {
@@ -1075,7 +1108,7 @@
         }
       ],
       "summary": "Exact 2-copy self-composition Formal X-Propagation App",
-      "usage": "check_xprop (-init | -prove | -report | -list | -waiver | -clear) [options]"
+      "usage": "check_xprop (-init | -to <sig> | -prove | -report | -list | -waiver | -clear) [options]"
     },
     {
       "category": "formal_apps",

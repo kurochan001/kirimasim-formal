@@ -41,6 +41,20 @@ pub struct CondDivergence {
     pub label: String,
 }
 
+/// How [`MiterSpec::guard_ref`] gates the 2-copy miter inequality obligation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GuardMode {
+    /// Fire only when the guard is `1` in both copies and the observed target
+    /// differs: `g0 & g1 & (obs0 != obs1)` (used by `check_spv` and opt-in
+    /// `check_xprop -cond_known_only`).
+    #[default]
+    BothTrue,
+    /// Enforce `!isunknown(valid) && (valid |-> !isunknown(target))`: fire if
+    /// the guard itself diverges between copies (`g0 != g1`) or if the guard
+    /// holds and the target diverges: `(g0 != g1) | (g0 & (obs0 != obs1))`.
+    CleanAndValid,
+}
+
 /// Configuration specifying how [`build_miter_btor2`] constructs a 2-safety miter.
 #[derive(Debug, Clone)]
 pub struct MiterSpec {
@@ -64,8 +78,10 @@ pub struct MiterSpec {
     pub tied_uninit_states: HashSet<u32>,
     /// Model steps from 0 to skip before asserting `obs_0 == obs_1` (e.g. reset window).
     pub skip_steps: u32,
-    /// Optional 1-bit enabling guard (signed node ref in Copy 0, required true in both copies).
+    /// Optional 1-bit enabling guard (signed node ref evaluated in both copies).
     pub guard_ref: Option<i64>,
+    /// How [`Self::guard_ref`] gates the observation inequality check.
+    pub guard_mode: GuardMode,
     /// Target observation `(node_ref, width, target_symbol)` checked for `obs_0 != obs_1`.
     pub target: (i64, u32, String),
     /// Append `; informal-trace-outputs` with `m0.*` / `m1.*` outputs for VCD replay and `why_cex`.

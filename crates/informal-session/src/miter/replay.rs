@@ -69,7 +69,8 @@ pub fn replay_miter_cex(
 mod tests {
     use super::*;
     use crate::miter::{
-        build_miter_btor2, parse_full_model, sanitize_btor_sym, CondDivergence, MiterSpec,
+        build_miter_btor2, parse_full_model, sanitize_btor_sym, CondDivergence, GuardMode,
+        MiterSpec,
     };
     use informal_engine::{CheckRequest, Engine, ModelFormat, RunContext, Verdict};
     use informal_ir::Op;
@@ -134,6 +135,7 @@ mod tests {
             tied_uninit_states: HashSet::new(),
             skip_steps: 0,
             guard_ref: None,
+            guard_mode: GuardMode::BothTrue,
             target,
             emit_trace_outputs: false,
         }
@@ -429,5 +431,46 @@ mod tests {
         assert!(!work.join("cleanup_tag.trace.btor2").exists());
 
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn guard_mode_clean_and_valid_catches_diverging_guard_while_both_true_waives_it() {
+        // `vld` is an uninitialized 1-bit state (diverges across copies when
+        // `uninit_states_diverge = true`); `data` is a deterministic 8-bit input.
+        let btor = "\
+1 sort bitvec 1
+2 sort bitvec 8
+3 state 1 vld
+4 next 1 3 3
+5 input 2 data
+6 output 5 data_o
+";
+        let m = parse_full_model(btor).unwrap();
+
+        let mut clean_spec = base_spec((5, 8, "data_o".into()));
+        clean_spec.uninit_states_diverge = true;
+        clean_spec.guard_ref = Some(3);
+        clean_spec.guard_mode = GuardMode::CleanAndValid;
+        let clean_btor = build_miter_btor2(&m, &clean_spec).unwrap();
+        let (v_clean, _) = run_bmc(&clean_btor, 2);
+        assert!(
+            matches!(v_clean, Verdict::Unsafe { depth: Some(0) }),
+            "CleanAndValid must catch diverging guard vld, got {v_clean:?}"
+        );
+
+        let mut both_spec = clean_spec;
+        both_spec.guard_mode = GuardMode::BothTrue;
+        let both_btor = build_miter_btor2(&m, &both_spec).unwrap();
+        let (v_both, _) = run_bmc(&both_btor, 2);
+        assert!(
+            !matches!(v_both, Verdict::Unsafe { .. }),
+            "BothTrue must ignore diverging guard when target data is identical, got {v_both:?}"
+        );
+
+        // Non-1-bit guard_ref must be rejected with a clean error.
+        let mut wide_guard = base_spec((5, 8, "data_o".into()));
+        wide_guard.guard_ref = Some(5);
+        let err = build_miter_btor2(&m, &wide_guard).unwrap_err();
+        assert!(err.contains("1-bit"), "unexpected error: {err}");
     }
 }

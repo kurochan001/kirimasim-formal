@@ -12,11 +12,12 @@ Quick-reference matrix mapping JasperGold (`jg`), VC Formal (`vcf`), and flavor-
 | `get_version` | Shell Utilities | Return the InFormal version string |
 | `echo` | Shell Utilities | Print arguments separated by spaces to standard output |
 | `session` | Shell Utilities | Dump the complete FPV session state as pretty-printed JSON |
-| `set_lowering` | Environment, Vacuity, Lowering, and Proof Cache | Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, and async clock progress |
+| `set_lowering` | Environment, Vacuity, Lowering, and Proof Cache | Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, async clock progress, and transparent async reset |
 | `check_assumptions` | Environment, Vacuity, Lowering, and Proof Cache | Check assumption satisfiability, UNSAT conflict cores, 2QBF dead-end trap states, and fairness vacuity |
 | `set_vacuity` | Environment, Vacuity, Lowering, and Proof Cache | Enable or disable automatic environment and precondition vacuity checks |
 | `set_engines` | Proving, Engines, and Reporting | Restrict the proof portfolio to named engines |
 | `set_prove_parallel` | Proving, Engines, and Reporting | Configure bounded concurrent multi-property proving within a task |
+| `set_prove_max_memory` | Proving, Engines, and Reporting | Set a soft process-wide memory budget for in-process engines and parallel worker backpressure |
 | `set_prove_cache` | Environment, Vacuity, Lowering, and Proof Cache | Enable or disable the content-addressed SHA-256 proof cache |
 | `set_prove_cache_path` | Environment, Vacuity, Lowering, and Proof Cache | Get or set the proof cache directory path |
 | `set_prove_cache_mode` | Environment, Vacuity, Lowering, and Proof Cache | Set proof cache read/write policy |

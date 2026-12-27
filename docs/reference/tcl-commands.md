@@ -16,7 +16,7 @@ Complete reference for all commands available in `informal shell`, generated dir
 
 - **Design Setup (Analyze, Elaborate, Clocks, Reset, Blackbox)** (18 commands)
 - **Properties, Cut Points, and Tasks** (12 commands)
-- **Proving, Engines, and Reporting** (23 commands)
+- **Proving, Engines, and Reporting** (24 commands)
 - **Debugging, Complexity, and Abstraction** (12 commands)
 - **Formal Apps** (17 commands)
 - **Environment, Vacuity, Lowering, and Proof Cache** (6 commands)
@@ -689,15 +689,37 @@ set_prove_parallel [N|auto|off]
 | Option | Description |
 | --- | --- |
 | `N` | Prove up to N independent properties concurrently under a shared CPU slot budget |
-| `auto` | Automatically bound concurrent properties to host CPU slots (default) |
+| `auto` | Automatically bound concurrent properties to host CPU slots (default; caps liveness batches to 2) |
 | `off` | Alias for `1`: prove properties strictly sequentially |
 
 **Cross-flavor equivalent:** JG: `set_proofgrid_max_jobs` / CLI: `informal shell --jobs`
 
-**Notes:** Call with no arguments to query the current setting. Concurrent workers share one canonical-symbol LemmaHub and preserve deterministic result ordering.
+**Notes:** Call with no arguments to query the current setting. Concurrent workers share one canonical-symbol LemmaHub, honour RSS backpressure under `set_prove_max_memory`, and preserve deterministic result ordering.
 
 ```tcl
 set_prove_parallel 4
+```
+
+### `set_prove_max_memory` (`common`)
+
+Set a soft process-wide memory budget for in-process engines and parallel worker backpressure
+
+```tcl
+set_prove_max_memory [size|off]
+```
+
+| Option | Description |
+| --- | --- |
+| `<size>` | Soft memory budget with optional binary unit suffix (`4G`, `4096M`, `4GB`, `512MB`, `512K`, or plain bytes) |
+| `off` | Disable the soft memory budget (`0`, `none`, or `unlimited`) |
+
+**Cross-flavor equivalent:** CLI: `informal shell --mem-gb`
+
+**Notes:** Call with no arguments to query the current budget. Above 65% usage, parallel multi-property dispatch applies RSS backpressure before launching new workers; above 80% usage, the portfolio sheds heavy engines by shed rank before stopping all engines.
+
+```tcl
+set_prove_max_memory 4G
+set_prove_max_memory off
 ```
 
 ### `prove` (`jg`)
@@ -1418,30 +1440,33 @@ check_cov -export_unr unr_mask.json -force
 Exact 2-copy self-composition Formal X-Propagation App
 
 ```tcl
-check_xprop (-init | -prove | -report | -list | -waiver | -clear) [options]
+check_xprop (-init | -to <sig> | -prove | -report | -list | -waiver | -clear) [options]
 ```
 
 | Option | Description |
 | --- | --- |
-| `-init` | Generate X-propagation targets (`-targets {outputs\|flops\|all}`, `-x_source`) |
-| `-targets <list>` | Observation targets: `outputs`, `flops`, `all`, or explicit signal list |
+| `-init` | Initialize X-propagation targets (`-targets {outputs\|control\|memories\|assertions\|all}`, `-x_source`, `-cond`, `-cond_known_only`) |
+| `-targets <list>` | Observation targets: `outputs`, `control`, `memories`, `assertions`, `all`, or explicit signal list |
 | `-x_source / -source <list>` | X injection sources: reset-less flops, X literals, undriven nets |
-| `-to <signals>` | Explicit target signals to check for X reachability |
+| `-to <signals>` | Explicit target signals to check for X reachability (combine with `-cond` for per-target qualification) |
+| `-cond <expr>` | Valid/enable qualifier expression; enforces `!isunknown(cond) && (cond \|-> !isunknown(target))` globally (`-init`) or per target (`-to <sig> -cond <expr>`) |
+| `-cond_known_only` | Opt-in waiver for X on `-cond` itself: check target divergence only when `cond` is `1` in both miter copies |
 | `-prove` | Prove all generated X-propagation checks |
 | `-report` | Print X-prop summary (`-file F [-force]`) |
 | `-waiver` | Add/remove/list X-prop waivers (`-add -instance <sig> -comment <text>`) |
 | `-task <T>` | Target task name (default `XProp`) |
-| `-time_limit <dur>` | Per-property time limit |
+| `-time_limit <dur>` | Per-target time limit (e.g. `10s`, `500ms`) |
 | `-clear` | Clear X-prop state |
 
 **Accepted & ignored vendor options:** `-bg`, `-silent`
 
 **Cross-flavor equivalent:** JasperGold X-Prop App (`check_xprop`)
 
-**Notes:** Uses exact 2-copy self-composition (avoiding false mux X-pessimism).
+**Notes:** Uses exact 2-copy self-composition (avoiding false mux X-pessimism). By default `-cond` checks both that the qualifier is X-clean and that the target is X-clean whenever the qualifier holds.
 
 ```tcl
 check_xprop -init -targets {outputs} -prove
+check_xprop -init -to rd_data -cond rd_vld -prove -time_limit 10s
 check_xprop -report
 ```
 
@@ -1831,10 +1856,10 @@ report_overlay -json
 
 ### `set_lowering` (`common`)
 
-Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, and async clock progress
+Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, async clock progress, and transparent async reset
 
 ```tcl
-set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|strict_case_eq|async_progress [on|off] | blast_max_bits [N|off]]
+set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|strict_case_eq|async_progress|transparent_async_reset [on|off] | blast_max_bits [N|off]]
 ```
 
 | Option | Description |
@@ -1845,13 +1870,15 @@ set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|stric
 | `strict_case_eq` | Reject all 4-state `===`/`!==` comparisons instead of lowering known-operand comparisons (e.g. `disable iff (rst !== 1'b0)`) in 2-state |
 | `blast_max_bits <N\|off>` | Maximum total memory bits (`depth * width`) eligible for register blasting (default `8192`; `off` disables the bit budget) |
 | `async_progress <on\|off>` | Emit global tick-progress assumption for asynchronous clock groups (`on` by default) |
+| `transparent_async_reset <on\|off>` | Model asynchronous reset registers transparently (`q = ite(arst, reset_val, state)`) so async reset takes effect on the asserting cycle (`on` by default; `off` uses registered-only 1-cycle-delayed reset) |
 
 **Cross-flavor equivalent:** CLI: `informal lower --skip-initial-checks --isunknown-is-false --strict-case-eq`
 
-**Notes:** Boolean relaxation switches default to `off`; `blast_max_bits` defaults to `8192` and `async_progress` defaults to `on`. Changing `blast_max_bits` or `async_progress` keeps Tier-1 compilation warm and invalidates only Tier-2 lowering.
+**Notes:** Boolean relaxation switches default to `off`; `blast_max_bits` defaults to `8192`, `async_progress` defaults to `on`, and `transparent_async_reset` defaults to `on`. Changing `blast_max_bits`, `async_progress`, or `transparent_async_reset` keeps Tier-1 compilation warm and invalidates only Tier-2 lowering.
 
 ```tcl
 set_lowering blast_max_bits 8192
+set_lowering transparent_async_reset on
 ```
 
 ### `check_assumptions` (`common`)

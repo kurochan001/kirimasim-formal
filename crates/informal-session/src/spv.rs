@@ -10,7 +10,7 @@
 
 use crate::app_runner::{run_app_target, AppRunOpts};
 use crate::miter::{
-    build_miter_btor2, parse_full_model, replay_miter_cex, resolve_signal, MiterSpec,
+    build_miter_btor2, parse_full_model, replay_miter_cex, resolve_signal, GuardMode, MiterSpec,
 };
 use crate::session::Session;
 use informal_engine::{LemmaHub, Verdict};
@@ -224,6 +224,7 @@ pub fn prove_spv(
                 tied_uninit_states: HashSet::new(),
                 skip_steps,
                 guard_ref,
+                guard_mode: GuardMode::BothTrue,
                 target: (
                     sink.node_ref,
                     sink.width,

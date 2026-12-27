@@ -83,6 +83,7 @@ pub fn prove_sec(
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
         strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         x_is_zero: matches!(setup.x_mode, SecXMode::Zero | SecXMode::GoldZero),
         ..Default::default()
     };
@@ -111,6 +112,7 @@ pub fn prove_sec(
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
         strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         x_is_zero: matches!(setup.x_mode, SecXMode::Zero),
         ..Default::default()
     };
@@ -313,7 +315,8 @@ fn prove_sec_from_btor_with_meta(
         let Some(sym_s) = l_s.symbol.as_deref() else {
             continue;
         };
-        let rel_s = strip_top(sym_s, Some(spec_top));
+        let rel_raw = strip_top(sym_s, Some(spec_top));
+        let rel_s = rel_raw.strip_suffix("$arst").unwrap_or(rel_raw);
         if is_internal_helper(rel_s) && !spec_x_meta.is_some_and(|xm| xm.is_uninit_x(sym_s)) {
             continue;
         }
@@ -371,7 +374,10 @@ fn prove_sec_from_btor_with_meta(
             let imp_sig = m_imp
                 .line(iid)
                 .and_then(|l| l.symbol.as_deref())
-                .map(|s| strip_top(s, Some(imp_top)).to_string())
+                .map(|s| {
+                    let r = strip_top(s, Some(imp_top));
+                    r.strip_suffix("$arst").unwrap_or(r).to_string()
+                })
                 .unwrap_or_else(|| rel.clone());
             match (spec_init.get(&sid), imp_init.get(&iid)) {
                 (Some(&is), Some(&ii)) => {

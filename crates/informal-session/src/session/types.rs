@@ -456,6 +456,10 @@ fn is_zero_usize(v: &usize) -> bool {
     *v == 0
 }
 
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
 fn is_default_blast_max_bits(v: &Option<usize>) -> bool {
     *v == Some(informal_svlang::BLAST_MAX_BITS)
 }
@@ -485,6 +489,11 @@ pub struct Session {
     /// (`set_lowering async_progress on|off`, default `on`).
     #[serde(skip_serializing_if = "is_true")]
     pub async_progress: bool,
+    /// Model asynchronous reset registers transparently (`q = ite(arst, reset_val, state)`)
+    /// so async reset takes effect immediately (`set_lowering transparent_async_reset on|off`,
+    /// default `on`).
+    #[serde(skip_serializing_if = "is_true")]
+    pub transparent_async_reset: bool,
     /// Maximum total memory bits (`depth * width`) eligible for register blasting
     /// (`set_lowering blast_max_bits <N|off>`, default `8192`).
     #[serde(skip_serializing_if = "is_default_blast_max_bits")]
@@ -517,6 +526,9 @@ pub struct Session {
     /// (`0` = auto bounded by host cores, `1` = sequential, `N > 1` = up to N).
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub prove_parallel: usize,
+    /// Soft process-wide memory budget in bytes (`set_prove_max_memory`, `0` = off).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub max_memory_bytes: u64,
     /// Persistent BMC trace unrolling bound (`set_max_trace_length`, VCF `set_fml_var fml_max_depth`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_trace_length: Option<u32>,

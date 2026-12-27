@@ -121,6 +121,9 @@ pub(super) fn set_lowering(s: &mut Session, a: &[String]) -> Result<Value, Strin
         if !s.async_progress {
             msg.push_str(" async_progress off");
         }
+        if !s.transparent_async_reset {
+            msg.push_str(" transparent_async_reset off");
+        }
         return Ok(Value::from(msg));
     };
     if name == "blast_max_bits" {
@@ -152,6 +155,20 @@ pub(super) fn set_lowering(s: &mut Session, a: &[String]) -> Result<Value, Strin
         s.lp.invalidate_formal_waivers();
         return Ok(().into());
     }
+    if name == "transparent_async_reset" {
+        match a.get(2).map(String::as_str) {
+            Some("on") => s.transparent_async_reset = true,
+            Some("off") => s.transparent_async_reset = false,
+            None => return Ok(Value::from(state(s.transparent_async_reset))),
+            Some(v) => {
+                return Err(format!(
+                    "set_lowering transparent_async_reset: on or off, not `{v}`"
+                ))
+            }
+        }
+        s.lp.invalidate_formal_waivers();
+        return Ok(().into());
+    }
     let option = match name.as_str() {
         "skip_initial_checks" => &mut s.design.skip_initial_checks,
         "verify_initial_checks" => &mut s.design.verify_initial_checks,
@@ -159,7 +176,7 @@ pub(super) fn set_lowering(s: &mut Session, a: &[String]) -> Result<Value, Strin
         "strict_case_eq" => &mut s.design.strict_case_eq,
         _ => {
             return Err(format!(
-            "set_lowering: unknown option {name}; options: skip_initial_checks, verify_initial_checks, isunknown_is_false, strict_case_eq, blast_max_bits, async_progress"
+            "set_lowering: unknown option {name}; options: skip_initial_checks, verify_initial_checks, isunknown_is_false, strict_case_eq, blast_max_bits, async_progress, transparent_async_reset"
         ))
         }
     };

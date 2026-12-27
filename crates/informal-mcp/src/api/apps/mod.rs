@@ -362,6 +362,41 @@ impl Api {
         let targets = strings(args, "targets")?;
         let x_sources = strings(args, "x_sources")?;
         let to = strings(args, "to")?;
+        let cond = opt_str(args, "cond")?;
+        if let Some(ref c) = cond {
+            validate_expr_arg("cond", c)?;
+        }
+        let cond_known_only = opt_bool(args, "cond_known_only")?;
+        let time_limit_raw = match args.get("time_limit") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    return Err(err("arguments", "time_limit must not be empty"));
+                }
+                Some(trimmed.to_string())
+            }
+            Some(Value::Number(n)) => {
+                let secs = n
+                    .as_f64()
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .ok_or_else(|| err("arguments", "time_limit must be a positive duration"))?;
+                Some(format!("{secs}s"))
+            }
+            _ => return Err(wrong("time_limit", "duration string (e.g. `10s`, `500ms`)")),
+        };
+        let parsed_timeout = match &time_limit_raw {
+            Some(raw) => {
+                let d = informal_fpv::session::parse_duration(raw)
+                    .map_err(|e| err("arguments", format!("time_limit: {e}")))?;
+                if d.is_zero() {
+                    return Err(err("arguments", "time_limit must be positive"));
+                }
+                Some(d.min(self.opts.max_time))
+            }
+            None => None,
+        };
+        let max_time = self.opts.max_time;
         let mut parsed_targets = Vec::new();
         for t in &targets {
             validate_ident_arg("target", t)?;
@@ -408,9 +443,35 @@ impl Api {
                     for dst in &parsed_to {
                         c.push_str(&format!(" -to {}", tcl_quote(dst)?));
                     }
+                    if let Some(ref expr) = cond {
+                        c.push_str(&format!(" -cond {}", tcl_quote(expr)?));
+                    }
+                    if cond_known_only == Some(true) {
+                        c.push_str(" -cond_known_only");
+                    }
                     c
                 }
-                "prove" => "check_xprop -prove".into(),
+                "prove" => {
+                    let mut c = String::from("check_xprop -prove");
+                    for dst in &parsed_to {
+                        c.push_str(&format!(" -to {}", tcl_quote(dst)?));
+                    }
+                    if let Some(ref expr) = cond {
+                        c.push_str(&format!(" -cond {}", tcl_quote(expr)?));
+                    }
+                    if let Some(clamped) = parsed_timeout {
+                        let tl = if clamped.subsec_nanos() == 0 {
+                            format!("{}s", clamped.as_secs())
+                        } else {
+                            format!("{}ms", clamped.as_millis().max(1))
+                        };
+                        c.push_str(&format!(" -time_limit {}", tcl_quote(&tl)?));
+                    }
+                    if cond_known_only == Some(true) {
+                        c.push_str(" -cond_known_only");
+                    }
+                    c
+                }
                 "clear" => "check_xprop -clear".into(),
                 _ => unreachable!(),
             };
@@ -422,19 +483,61 @@ impl Api {
             match action.as_str() {
                 "init" => {
                     let mut s = sh.session.borrow_mut();
+                    let mut target_conds = std::collections::BTreeMap::new();
+                    let global_cond = if let Some(c) = cond {
+                        if !parsed_to.is_empty() && parsed_targets.is_empty() {
+                            for t in &parsed_to {
+                                target_conds.insert(t.clone(), c.clone());
+                            }
+                            None
+                        } else {
+                            Some(c)
+                        }
+                    } else {
+                        None
+                    };
                     s.xprop = informal_fpv::xprop::XpropState {
                         initialized: true,
                         categories: parsed_targets,
                         x_sources: parsed_sources,
                         explicit_targets: parsed_to,
+                        cond: global_cond,
+                        target_conds,
+                        cond_known_only: cond_known_only.unwrap_or(false),
                         waivers: Vec::new(),
                         items: Vec::new(),
                     };
                 }
                 "prove" => {
                     let mut s = sh.session.borrow_mut();
-                    informal_fpv::xprop::prove(&mut s, None, None)
-                        .map_err(|e| err("rejected", e))?;
+                    let saved_known_only = s.xprop.cond_known_only;
+                    if let Some(expr) = cond {
+                        if parsed_to.is_empty() {
+                            s.xprop.cond = Some(expr);
+                        } else {
+                            for t in &parsed_to {
+                                if !s.xprop.explicit_targets.iter().any(|x| x == t) {
+                                    s.xprop.explicit_targets.push(t.clone());
+                                }
+                                s.xprop.target_conds.insert(t.clone(), expr.clone());
+                            }
+                        }
+                    } else if !parsed_to.is_empty() {
+                        for t in &parsed_to {
+                            if !s.xprop.explicit_targets.iter().any(|x| x == t) {
+                                s.xprop.explicit_targets.push(t.clone());
+                            }
+                        }
+                    }
+                    if let Some(ko) = cond_known_only {
+                        s.xprop.cond_known_only = ko;
+                    }
+                    let eff_timeout = Some(parsed_timeout.unwrap_or(s.time_limit).min(max_time));
+                    let res = informal_fpv::xprop::prove(&mut s, None, eff_timeout);
+                    if cond_known_only.is_some() {
+                        s.xprop.cond_known_only = saved_known_only;
+                    }
+                    res.map_err(|e| err("rejected", e))?;
                 }
                 "clear" => {
                     sh.session.borrow_mut().xprop = Default::default();
@@ -476,174 +579,4 @@ impl Api {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::api::Options;
-    use crate::server::Server;
-    use std::sync::{mpsc, Arc};
-    use std::time::Duration;
-
-    fn make_api(mode: Mode, root: &Path) -> Arc<Api> {
-        Arc::new(Api::spawn(
-            Vec::new(),
-            root.join("work"),
-            Options {
-                mode,
-                root: root.to_path_buf(),
-                workdir: root.join("work"),
-                max_time: Duration::from_secs(10),
-            },
-        ))
-    }
-
-    #[test]
-    fn all_seven_apps_allow_list_in_read_only_and_reject_mutations() {
-        let dir = std::env::temp_dir().join(format!("informal-mcp-apps-ro-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let api = make_api(Mode::ReadOnly, &dir);
-
-        let apps = [
-            ("check_cov", "informal.cov/1", json!({"action": "init"})),
-            ("check_conn", "informal.conn/1", json!({"action": "clear"})),
-            ("check_xprop", "informal.xprop/1", json!({"action": "init"})),
-            ("check_spv", "informal.spv/1", json!({"action": "clear"})),
-            ("check_sec", "informal.sec/1", json!({"action": "clear"})),
-            ("check_csr", "informal.csr/1", json!({"action": "clear"})),
-            (
-                "check_protocol",
-                "informal.protocol/1",
-                json!({"action": "clear"}),
-            ),
-        ];
-
-        let (tx, rx) = mpsc::channel::<Value>();
-        let server = Server::new(api.clone(), move |msg| {
-            let _ = tx.send(msg.clone());
-        });
-
-        for (idx, (tool, schema, mutate_args)) in apps.iter().enumerate() {
-            // Direct Api::call allows `action: "list"`.
-            let listed = api
-                .call(tool, &json!({"action": "list"}))
-                .unwrap_or_else(|e| panic!("{tool} list in ReadOnly failed: {e:?}"));
-            assert_eq!(listed["schema"], *schema);
-
-            // JSON-RPC Server::handle also allows `action: "list"` in ReadOnly.
-            server.handle(
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": idx + 1,
-                    "method": "tools/call",
-                    "params": {"name": tool, "arguments": {"action": "list"}}
-                })
-                .to_string(),
-            );
-            let reply = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            assert!(reply.get("error").is_none(), "{tool}: {reply}");
-            assert_eq!(reply["result"]["isError"], false, "{tool}: {reply}");
-            assert_eq!(reply["result"]["structuredContent"]["schema"], *schema);
-
-            // Mutating actions are rejected with `mode` error.
-            let err = api
-                .call(tool, mutate_args)
-                .expect_err(&format!("{tool} mutation must fail in ReadOnly"));
-            assert_eq!(err.code, "mode", "{tool}: {err:?}");
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn prove_cache_blocks_symlink_root_escape_and_allows_in_root_new_dir() {
-        let base =
-            std::env::temp_dir().join(format!("informal-mcp-cache-sym-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let root = base.join("workspace");
-        let outside = base.join("outside");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-
-        std::os::unix::fs::symlink(&outside, root.join("escape_link")).unwrap();
-        std::os::unix::fs::symlink(outside.join("dangling_target"), root.join("dangling_link"))
-            .unwrap();
-
-        let api = make_api(Mode::Auto, &root);
-
-        for bad in [
-            "escape_link",
-            "escape_link/nested_cache",
-            "dangling_link",
-            "dangling_link/sub",
-            "../outside",
-        ] {
-            let e = api
-                .call("prove_cache", &json!({"enabled": true, "path": bad}))
-                .expect_err(&format!("prove_cache must reject `{bad}`"));
-            assert_eq!(e.code, "path", "unexpected error for `{bad}`: {e:?}");
-        }
-
-        let ok = api
-            .call(
-                "prove_cache",
-                &json!({"enabled": true, "path": "sub/new_cache", "mode": "rw"}),
-            )
-            .expect("in-root creatable cache dir should succeed");
-        assert_eq!(ok["enabled"], true);
-        let canon_root = root.canonicalize().unwrap();
-        assert!(ok["path"]
-            .as_str()
-            .unwrap()
-            .starts_with(&canon_root.display().to_string()));
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn check_sec_rejects_u32_overflow_latency_and_auto_mode_injection() {
-        let dir =
-            std::env::temp_dir().join(format!("informal-mcp-sec-checks-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let sv = dir.join("m.sv");
-        std::fs::write(
-            &sv,
-            "module m(input logic a, output logic y); assign y = a; endmodule\n",
-        )
-        .unwrap();
-
-        let api = make_api(Mode::Auto, &dir);
-
-        // Out-of-range latency (> u32::MAX) must error instead of truncating.
-        let lat_err = api
-            .call(
-                "check_sec",
-                &json!({
-                    "action": "setup",
-                    "spec_files": ["m.sv"],
-                    "imp_files": ["m.sv"],
-                    "latency": u64::from(u32::MAX) + 1
-                }),
-            )
-            .unwrap_err();
-        assert_eq!(lat_err.code, "arguments");
-
-        // In Mode::Auto, validate_* checks must reject Tcl injection payloads.
-        let payload = "}; assume -name pwn {1'b0}; #";
-        for bad_args in [
-            json!({"action": "setup", "spec_files": ["m.sv"], "imp_files": ["m.sv"], "spec_top": format!("m{payload}")}),
-            json!({"action": "setup", "spec_files": ["m.sv"], "imp_files": ["m.sv"], "imp_top": format!("m{payload}")}),
-            json!({"action": "setup", "spec_files": ["m.sv"], "imp_files": ["m.sv"], "clock": format!("clk{payload}")}),
-            json!({"action": "setup", "spec_files": ["m.sv"], "imp_files": ["m.sv"], "reset": format!("!rst{payload}")}),
-            json!({"action": "setup", "spec_files": ["m.sv"], "imp_files": ["m.sv"], "assumptions": [format!("a{payload}")]}),
-        ] {
-            let e = api
-                .call("check_sec", &bad_args)
-                .expect_err(&format!("check_sec in Auto must reject {bad_args}"));
-            assert_eq!(e.code, "arguments", "{e:?}");
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

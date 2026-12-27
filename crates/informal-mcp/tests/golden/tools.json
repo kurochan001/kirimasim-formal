@@ -4140,6 +4140,14 @@
           ],
           "type": "string"
         },
+        "cond": {
+          "description": "Optional SystemVerilog valid/enable qualifier expression",
+          "type": "string"
+        },
+        "cond_known_only": {
+          "description": "When true, waive X on `cond` itself instead of requiring `!isunknown(cond)`",
+          "type": "boolean"
+        },
         "rationale": {
           "description": "Why (optional in propose mode)",
           "type": "string"
@@ -4156,6 +4164,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "time_limit": {
+          "description": "Optional per-target time limit duration (e.g. `10s`, `500ms`)",
+          "type": "string"
         },
         "to": {
           "description": "Explicit sink signals to check",

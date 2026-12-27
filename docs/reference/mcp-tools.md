@@ -365,8 +365,11 @@ Server-hosted playbooks dynamically hydrated with the active session's top modul
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `action` | enum (`init` \| `prove` \| `list` \| `clear`) | yes |  |
+| `cond` | string | no | Optional SystemVerilog valid/enable qualifier expression |
+| `cond_known_only` | boolean | no | When true, waive X on `cond` itself instead of requiring `!isunknown(cond)` |
 | `rationale` | string | no | Why (optional in propose mode) |
 | `targets` | array\<string\> | no |  |
+| `time_limit` | string | no | Optional per-target time limit duration (e.g. `10s`, `500ms`) |
 | `to` | array\<string\> | no | Explicit sink signals to check |
 | `x_sources` | array\<string\> | no | Additional signals allowed to diverge with X |
 

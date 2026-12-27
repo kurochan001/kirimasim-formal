@@ -524,9 +524,10 @@ pub(super) fn analyze_model_and_vcd(
                 }
             }
             Op::State => {
-                if let Some(sym) = &line.symbol {
+                if let Some(raw_sym) = line.symbol.as_deref() {
+                    let sym = raw_sym.strip_suffix("$arst").unwrap_or(raw_sym);
                     if !is_helper_name(sym) {
-                        active_signals_set.insert(sym.clone(), ());
+                        active_signals_set.insert(sym.to_string(), ());
                         state_frames.entry(nid).or_default().push(f);
                     }
                 }
@@ -638,14 +639,17 @@ pub(super) fn analyze_model_and_vcd(
         frames.sort_unstable();
         frames.dedup();
         let Some(line) = m.line(sid) else { continue };
-        let Some(sym) = &line.symbol else { continue };
+        let Some(raw_sym) = line.symbol.as_deref() else {
+            continue;
+        };
+        let sym = raw_sym.strip_suffix("$arst").unwrap_or(raw_sym);
         let w = line.sort.and_then(|s| m.width(s)).unwrap_or(1);
         for &f in &frames {
             let cur_bv = frame_vals[f].get(&sid).cloned().unwrap_or_default();
             if f == 0 {
                 events.push(CausalEvent {
                     frame: 0,
-                    signal: sym.clone(),
+                    signal: sym.to_string(),
                     kind: "register",
                     width: w,
                     value: format_bv(&cur_bv),
@@ -658,7 +662,7 @@ pub(super) fn analyze_model_and_vcd(
                 if cur_bv != prev_bv {
                     events.push(CausalEvent {
                         frame: f,
-                        signal: sym.clone(),
+                        signal: sym.to_string(),
                         kind: "register",
                         width: w,
                         value: format_bv(&cur_bv),
@@ -669,7 +673,7 @@ pub(super) fn analyze_model_and_vcd(
                 } else if f == fail_frame {
                     events.push(CausalEvent {
                         frame: f,
-                        signal: sym.clone(),
+                        signal: sym.to_string(),
                         kind: "register",
                         width: w,
                         value: format_bv(&cur_bv),
@@ -761,9 +765,14 @@ fn count_static_user_cone(m: &Model, target_nid: u32, next_map: &HashMap<u32, i6
         let Some(l) = m.line(nid) else { continue };
         match l.op {
             Op::Input | Op::State => {
-                if let Some(sym) = &l.symbol {
+                if let Some(raw_sym) = l.symbol.as_deref() {
+                    let sym = if l.op == Op::State {
+                        raw_sym.strip_suffix("$arst").unwrap_or(raw_sym)
+                    } else {
+                        raw_sym
+                    };
                     if !is_helper_name(sym) {
-                        sigs.insert(sym.clone());
+                        sigs.insert(sym.to_string());
                     }
                 }
                 if l.op == Op::State {

@@ -13,6 +13,7 @@
 //! copy with only its target line and all assumptions, and runs through
 //! the engine portfolio on its own.
 
+mod backpressure;
 mod elaborate;
 mod orchestrate;
 mod prove;
@@ -44,6 +45,7 @@ impl Session {
             clock_periods: std::collections::BTreeMap::new(),
             async_clock_groups: Vec::new(),
             async_progress: true,
+            transparent_async_reset: true,
             blast_max_bits: Some(informal_svlang::BLAST_MAX_BITS),
             reset: None,
             non_resettable_regs: informal_svlang::NonResettableRegs::X,
@@ -55,6 +57,7 @@ impl Session {
             effort: Effort::Standard,
             orchestration: Orchestration::Auto,
             prove_parallel: 0,
+            max_memory_bytes: 0,
             max_trace_length: None,
             engine_filter: Vec::new(),
             workdir,
@@ -94,6 +97,14 @@ impl Session {
         }
     }
 
+    /// Configure the process-wide soft memory budget in bytes (`0` disables it).
+    pub fn set_max_memory(&mut self, bytes: u64) {
+        self.max_memory_bytes = bytes;
+        if !self.dry_run {
+            informal_engine::memory::set_budget(bytes);
+        }
+    }
+
     /// Publish an updated immutable [`crate::snapshot::SessionSnapshot`] into
     /// `self.snapshot_slot` (if attached by a concurrent front end).
     pub fn publish_snapshot(&self) {
@@ -114,11 +125,12 @@ impl Session {
         let snapshot_slot = self.snapshot_slot.clone();
         let certificates = self.certificates.take();
         let (depth, pre, wit) = (self.environment_depth, self.preconditions, self.witnesses);
-        let (pc, pc_dir, pc_mode, pp) = (
+        let (pc, pc_dir, pc_mode, pp, max_mem) = (
             self.prove_cache,
             self.prove_cache_dir.take(),
             self.prove_cache_mode,
             self.prove_parallel,
+            self.max_memory_bytes,
         );
         *self = Session::new(engines, workdir);
         self.certificates = certificates;
@@ -129,6 +141,7 @@ impl Session {
         self.prove_cache_dir = pc_dir;
         self.prove_cache_mode = pc_mode;
         self.prove_parallel = pp;
+        self.max_memory_bytes = max_mem;
         self.dry_run = dry_run;
         self.stop = stop;
         self.sink = sink;
@@ -352,7 +365,7 @@ impl Session {
     }
 
     /// True when `p` is a liveness property (`s_eventually`, `s_until`, `strong(...)`).
-    fn is_liveness_prop(&self, p: &Property) -> bool {
+    pub(super) fn is_liveness_prop(&self, p: &Property) -> bool {
         let orig = p.copy_of.as_deref().unwrap_or(&p.name);
         if self
             .elab

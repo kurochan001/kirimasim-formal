@@ -382,6 +382,7 @@ pub fn setup_sec(s: &mut Session, mut setup: SecSetup) -> Result<(String, String
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
         strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
     };
     let spec_cd = informal_svlang::compile_cached(s.sec.spec_compiled.as_ref(), &req_spec)
@@ -414,6 +415,7 @@ pub fn setup_sec(s: &mut Session, mut setup: SecSetup) -> Result<(String, String
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
         strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
     };
     let imp_cd = informal_svlang::compile_cached(s.sec.imp_compiled.as_ref(), &req_imp)
@@ -535,13 +537,17 @@ pub(super) fn find_state_line(
     top: &str,
     name: &str,
 ) -> Option<(u32, Option<StateSortKey>, String)> {
-    let rel_target = strip_top(name.trim(), Some(top));
+    let rel_target_raw = strip_top(name.trim(), Some(top));
+    let rel_target = rel_target_raw
+        .strip_suffix("$arst")
+        .unwrap_or(rel_target_raw);
     for l in m.with_op(Op::State) {
         let Some(sym) = l.symbol.as_deref() else {
             continue;
         };
-        let rel = strip_top(sym, Some(top));
-        if rel == rel_target {
+        let rel_raw = strip_top(sym, Some(top));
+        let rel = rel_raw.strip_suffix("$arst").unwrap_or(rel_raw);
+        if rel_raw == rel_target_raw || rel == rel_target {
             let sk = l.sort.and_then(|s| state_sort_key(m, s));
             return Some((l.id, sk, rel.to_string()));
         }

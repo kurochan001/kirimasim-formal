@@ -254,8 +254,9 @@ fn measure_task_coi(
         let Some(l) = m.line(id) else { continue };
         match l.op {
             Op::State => {
-                if let Some(sym) = &l.symbol {
-                    covered_syms.insert(sym.clone());
+                if let Some(sym) = l.symbol.as_deref() {
+                    let clean = sym.strip_suffix("$arst").unwrap_or(sym);
+                    covered_syms.insert(clean.to_string());
                 }
                 todo.extend(next_deps.get(&id).into_iter().flatten().copied());
             }
@@ -275,8 +276,13 @@ fn measure_task_coi(
         if !matches!(l.op, Op::State | Op::Input) {
             continue;
         }
-        let Some(sym) = l.symbol.as_deref() else {
+        let Some(raw_sym) = l.symbol.as_deref() else {
             continue;
+        };
+        let sym = if l.op == Op::State {
+            raw_sym.strip_suffix("$arst").unwrap_or(raw_sym)
+        } else {
+            raw_sym
         };
         if is_internal_sym(sym, &clock_names) {
             continue;

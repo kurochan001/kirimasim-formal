@@ -247,6 +247,7 @@ pub(crate) fn model_cancel(
         .collect();
     options.async_clock_groups = req.async_clock_groups.clone();
     options.async_progress = req.async_progress;
+    options.transparent_async_reset = req.transparent_async_reset;
     if let Some(text) = &req.reset {
         let value = reset_value(comp, design, &mut nl, text, req.isunknown_is_false)
             .map_err(|e| vec![e])?;
@@ -385,7 +386,7 @@ fn append_alias_trace_outputs(nl: &Netlist, btor2: &mut String) {
     };
 
     let mut max_id = 0u32;
-    let mut sym_to_nid: HashMap<String, u32> = HashMap::new();
+    let mut sym_to_ref: HashMap<String, i64> = HashMap::new();
     let mut emitted: HashSet<String> = HashSet::new();
     for line in btor2.lines() {
         let trimmed = line.trim();
@@ -403,13 +404,16 @@ fn append_alias_trace_outputs(nl: &Netlist, btor2: &mut String) {
             "input" | "state" => {
                 let _sort = toks.next();
                 if let Some(sym) = toks.next() {
-                    sym_to_nid.insert(sym.to_string(), nid);
+                    sym_to_ref.insert(sym.to_string(), i64::from(nid));
                     emitted.insert(sym.to_string());
                 }
             }
             "output" => {
-                let _arg = toks.next();
+                let arg = toks.next().and_then(|t| t.parse::<i64>().ok());
                 if let Some(sym) = toks.next() {
+                    if let Some(a) = arg {
+                        sym_to_ref.entry(sym.to_string()).or_insert(a);
+                    }
                     emitted.insert(sym.to_string());
                 }
             }
@@ -417,7 +421,7 @@ fn append_alias_trace_outputs(nl: &Netlist, btor2: &mut String) {
         }
     }
 
-    let mut aliases: Vec<(String, u32)> = Vec::new();
+    let mut aliases: Vec<(String, i64)> = Vec::new();
     for t in &nl.traces {
         let alias = sym_clean(&t.name);
         if emitted.contains(&alias) {
@@ -437,16 +441,16 @@ fn append_alias_trace_outputs(nl: &Netlist, btor2: &mut String) {
             _ => None,
         };
         if let Some(c) = canon.filter(|c| c != &alias) {
-            if let Some(&nid) = sym_to_nid.get(&c) {
-                aliases.push((alias, nid));
+            if let Some(&nref) = sym_to_ref.get(&c) {
+                aliases.push((alias, nref));
             }
         }
     }
     aliases.sort_by(|a, b| a.0.cmp(&b.0));
     aliases.dedup_by(|a, b| a.0 == b.0);
-    for (alias, nid) in aliases {
+    for (alias, nref) in aliases {
         max_id += 1;
-        let _ = writeln!(btor2, "{max_id} output {nid} {alias}");
+        let _ = writeln!(btor2, "{max_id} output {nref} {alias}");
     }
 }
 

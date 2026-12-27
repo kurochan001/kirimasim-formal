@@ -323,6 +323,7 @@ pub(super) fn measure_fsm_unr(
     safety_engines: &[std::sync::Arc<dyn informal_engine::Engine>],
     base_btor: &str,
     m: &Model,
+    full_m: &Model,
     clock_names: &HashSet<String>,
     skip_steps: u32,
     active_assumes: &[String],
@@ -338,18 +339,36 @@ pub(super) fn measure_fsm_unr(
         if l.op != Op::State {
             continue;
         }
-        let Some(sym) = l.symbol.as_deref() else {
+        let Some(raw_sym) = l.symbol.as_deref() else {
             continue;
         };
+        let sym = raw_sym.strip_suffix("$arst").unwrap_or(raw_sym);
         if is_internal_sym(sym, clock_names) {
             continue;
         }
         let Some(srt) = l.sort else { continue };
         let Some(w) = m.width(srt) else { continue };
 
+        let obs_id = if raw_sym.ends_with("$arst") {
+            full_m
+                .lines()
+                .find(|ol| ol.op == Op::Output && ol.symbol.as_deref() == Some(sym))
+                .and_then(|ol| ol.args.first().copied())
+                .filter(|&a| a > 0)
+                .map(|a| a as u32)
+                .filter(|&nid| {
+                    m.line(nid)
+                        .and_then(|nl| nl.sort)
+                        .is_some_and(|s_id| s_id == srt)
+                })
+                .unwrap_or(l.id)
+        } else {
+            l.id
+        };
+
         let lower = sym.to_ascii_lowercase();
         let named_fsm = lower.contains("state") || lower.contains("fsm");
-        let (const_vals, compared_to_const) = collect_fsm_constants(m, l.id, w);
+        let (const_vals, compared_to_const) = collect_fsm_constants(m, l.id, obs_id, w);
 
         let is_candidate =
             (named_fsm && (1..=8).contains(&w)) || ((2..=4).contains(&w) && compared_to_const);
@@ -369,7 +388,7 @@ pub(super) fn measure_fsm_unr(
         for &val in &candidate_states {
             let item_name = format!("{}._cov_fsm_state_{val}", sanitize_sym(sym));
             let isolated =
-                build_fsm_state_btor(base_btor, m, l.id, srt, val, skip_steps, &item_name);
+                build_fsm_state_btor(base_btor, m, obs_id, srt, val, skip_steps, &item_name);
             let v = solve_single_obligation(
                 s,
                 safety_engines,
@@ -426,7 +445,7 @@ pub(super) fn measure_fsm_unr(
                     sanitize_sym(sym)
                 );
                 let isolated = build_fsm_trans_btor(
-                    base_btor, m, l.id, srt, from_val, to_val, skip_steps, &item_name,
+                    base_btor, m, l.id, obs_id, srt, from_val, to_val, skip_steps, &item_name,
                 );
                 let v = solve_single_obligation(
                     s,

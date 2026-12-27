@@ -376,3 +376,247 @@ endmodule
     assert!(unused.contains(&"m_redundant_in_cone"));
     assert!(unused.contains(&"m_disjoint"));
 }
+
+#[test]
+fn check_xprop_valid_qualified_cond_catches_x_valid_and_caps_time_limit() {
+    let Some(eng) = engines() else { return };
+    let dir = temp_dir("xprop_cond");
+
+    // 1. Cleanly reset `rd_vld` gating an unreset payload flop `rd_data`.
+    let clean_vld_sv = dir.join("clean_vld_pipe.sv");
+    std::fs::write(
+        &clean_vld_sv,
+        "\
+module clean_vld_pipe(
+    input logic clk,
+    input logic rst_n,
+    input logic rd_en,
+    input logic [7:0] din,
+    output logic rd_vld,
+    output logic [7:0] rd_data
+);
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            rd_vld <= 1'b0;
+        else
+            rd_vld <= rd_en;
+    end
+    always_ff @(posedge clk) begin
+        if (rd_en)
+            rd_data <= din;
+    end
+endmodule
+",
+    )
+    .unwrap();
+
+    let sh = Shell::new(
+        Session::new(eng.clone(), dir.join("work_clean")),
+        Flavor::Jg,
+    );
+    sh.eval(&format!(
+        "analyze -sv {{{}}}; elaborate -top clean_vld_pipe; clock clk; reset {{!rst_n}}; set_prove_time_limit 20s",
+        clean_vld_sv.display()
+    ))
+    .unwrap();
+
+    // Unconditional check finds benign idle X on `rd_data` before first `rd_en`.
+    sh.eval("check_xprop -init -to rd_data -prove").unwrap();
+    {
+        let s = sh.session.borrow();
+        let it = s
+            .xprop
+            .items
+            .iter()
+            .find(|i| i.name == "clean_vld_pipe.rd_data")
+            .unwrap();
+        assert!(
+            matches!(it.status, XpropStatus::Cex { .. }),
+            "unconditional check_xprop -to rd_data must find idle X CEX, got {:?}",
+            it.status
+        );
+    }
+
+    // Valid-qualified check proves `rd_data` is X-clean whenever `rd_vld` is asserted.
+    sh.eval("check_xprop -init -to rd_data -cond rd_vld -prove")
+        .unwrap();
+    {
+        let s = sh.session.borrow();
+        let it = s
+            .xprop
+            .items
+            .iter()
+            .find(|i| i.name == "clean_vld_pipe.rd_data")
+            .unwrap();
+        assert_eq!(
+            it.status,
+            XpropStatus::Proven,
+            "valid-qualified check_xprop -to rd_data -cond rd_vld must prove"
+        );
+        assert!(
+            !s.props.iter().any(|p| p.name.contains("__xprop_cond_")),
+            "temporary -cond helper covers must be cleaned up"
+        );
+    }
+
+    // Per-target `-to <sig> -cond <expr>` overrides global `-cond`, even if user already has `__xprop_cond_0`.
+    sh.eval("cover -name __xprop_cond_0 {rd_vld}").unwrap();
+    sh.eval("check_xprop -init -cond {1'b1}").unwrap();
+    sh.eval("check_xprop -to rd_data -cond rd_vld").unwrap();
+    sh.eval("check_xprop -prove -time_limit 15s").unwrap();
+    {
+        let s = sh.session.borrow();
+        let it = s
+            .xprop
+            .items
+            .iter()
+            .find(|i| i.name == "clean_vld_pipe.rd_data")
+            .unwrap();
+        assert_eq!(it.status, XpropStatus::Proven);
+        assert!(
+            s.props.iter().any(|p| p.name == "__xprop_cond_0"),
+            "user property __xprop_cond_0 must remain intact"
+        );
+        assert!(
+            !s.props.iter().any(|p| p.name == "__xprop_cond_1"),
+            "temporary collision-avoiding cover must be cleaned up"
+        );
+    }
+
+    // Invalid `-cond` expression must return an error AND leave no temporary props behind.
+    assert!(sh
+        .eval("check_xprop -init -to rd_data -cond no_such_signal -prove")
+        .is_err());
+    {
+        let s = sh.session.borrow();
+        let remaining: Vec<&str> = s
+            .props
+            .iter()
+            .filter(|p| p.name.contains("__xprop_cond_"))
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(
+            remaining,
+            vec!["__xprop_cond_0"],
+            "only the user's own __xprop_cond_0 should remain after error cleanup"
+        );
+    }
+
+    // 2. Unreset / X-corrupted `rd_vld` with cleanly reset `rd_data`:
+    //    Default `CleanAndValid` MUST catch X on `rd_vld`; `-cond_known_only` waives it.
+    let bad_vld_sv = dir.join("unreset_vld_pipe.sv");
+    std::fs::write(
+        &bad_vld_sv,
+        "\
+module unreset_vld_pipe(
+    input logic clk,
+    input logic rst_n,
+    input logic set_vld,
+    input logic [7:0] din,
+    output logic rd_vld,
+    output logic [7:0] rd_data
+);
+    // Bug: rd_vld is NOT reset!
+    always_ff @(posedge clk) begin
+        if (set_vld)
+            rd_vld <= 1'b1;
+    end
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            rd_data <= 8'd0;
+        else
+            rd_data <= din;
+    end
+endmodule
+",
+    )
+    .unwrap();
+
+    let sh_bad = Shell::new(Session::new(eng.clone(), dir.join("work_bad")), Flavor::Jg);
+    sh_bad
+        .eval(&format!(
+            "analyze -sv {{{}}}; elaborate -top unreset_vld_pipe; clock clk; reset {{!rst_n}}; set_prove_time_limit 20s",
+            bad_vld_sv.display()
+        ))
+        .unwrap();
+    sh_bad
+        .eval("check_xprop -init -to rd_data -cond rd_vld -prove")
+        .unwrap();
+    {
+        let s = sh_bad.session.borrow();
+        let it = s
+            .xprop
+            .items
+            .iter()
+            .find(|i| i.name == "unreset_vld_pipe.rd_data")
+            .unwrap();
+        assert!(
+            matches!(it.status, XpropStatus::Cex { .. }),
+            "CleanAndValid must catch X on rd_vld itself, got {:?}",
+            it.status
+        );
+    }
+
+    sh_bad
+        .eval("check_xprop -init -to rd_data -cond rd_vld -cond_known_only -prove")
+        .unwrap();
+    {
+        let s = sh_bad.session.borrow();
+        let it = s
+            .xprop
+            .items
+            .iter()
+            .find(|i| i.name == "unreset_vld_pipe.rd_data")
+            .unwrap();
+        assert_eq!(
+            it.status,
+            XpropStatus::Proven,
+            "-cond_known_only should waive X on rd_vld when rd_data is clean"
+        );
+    }
+
+    // 3. `-time_limit` caps runtime cleanly on a hard deep-trigger X-leak target.
+    let hard_sv = dir.join("deep_xprop.sv");
+    std::fs::write(
+        &hard_sv,
+        "\
+module deep_xprop(
+    input logic clk,
+    input logic rst_n,
+    input logic [7:0] din,
+    output logic [7:0] dout
+);
+    logic [27:0] cnt;
+    logic [7:0] uninit_q;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            cnt <= 28'd0;
+        else
+            cnt <= cnt + 28'd1;
+    end
+    always_ff @(posedge clk) begin
+        if (cnt == 28'h000_0001)
+            uninit_q <= din;
+    end
+    assign dout = (cnt == 28'hFFF_FFFF) ? uninit_q : 8'd0;
+endmodule
+",
+    )
+    .unwrap();
+    let sh_tl = Shell::new(Session::new(eng, dir.join("work_tl")), Flavor::Jg);
+    sh_tl
+        .eval(&format!(
+            "analyze -sv {{{}}}; elaborate -top deep_xprop; clock clk; reset {{!rst_n}}; set_prove_time_limit 60s",
+            hard_sv.display()
+        ))
+        .unwrap();
+    let t0 = std::time::Instant::now();
+    sh_tl
+        .eval("check_xprop -init -to dout -prove -time_limit 200ms")
+        .unwrap();
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "check_xprop -time_limit 200ms took too long: {elapsed:?}"
+    );
+}

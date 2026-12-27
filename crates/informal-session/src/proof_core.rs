@@ -58,8 +58,13 @@ fn cone_from_roots(
             continue;
         }
         let Some(l) = m.line(id) else { continue };
-        let push_sym = |dst: &mut Vec<String>, sym: &Option<String>| {
-            if let Some(s) = sym.as_deref() {
+        let push_sym = |dst: &mut Vec<String>, sym: &Option<String>, strip_arst: bool| {
+            if let Some(raw) = sym.as_deref() {
+                let s = if strip_arst {
+                    raw.strip_suffix("$arst").unwrap_or(raw)
+                } else {
+                    raw
+                };
                 if !s.starts_with("informal_") && !dst.iter().any(|x| x == s) {
                     dst.push(s.to_string());
                 }
@@ -67,10 +72,10 @@ fn cone_from_roots(
         };
         match l.op {
             Op::State => {
-                push_sym(&mut states, &l.symbol);
+                push_sym(&mut states, &l.symbol, true);
                 todo.extend(state_deps.get(&id).into_iter().flatten().copied());
             }
-            Op::Input => push_sym(&mut inputs, &l.symbol),
+            Op::Input => push_sym(&mut inputs, &l.symbol, false),
             _ => todo.extend(l.args.iter().map(|a| a.unsigned_abs() as u32)),
         }
     }

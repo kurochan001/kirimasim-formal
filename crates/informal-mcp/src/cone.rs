@@ -201,7 +201,13 @@ pub fn schematic(
 
         let width = l.sort.and_then(|s| m.width(s)).unwrap_or(1);
         let (kind, sym_op, hotspot) = classify_op(l.op, width);
-        let sig_opt = l.symbol.clone();
+        let sig_opt = l.symbol.as_deref().map(|s| {
+            if l.op == Op::State {
+                s.strip_suffix("$arst").unwrap_or(s).to_string()
+            } else {
+                s.to_string()
+            }
+        });
         let label = match (&sig_opt, l.op) {
             (Some(s), Op::Input | Op::State) => s.rsplit('.').next().unwrap_or(s).to_string(),
             (Some(s), _) => format!("{} ({sym_op})", s.rsplit('.').next().unwrap_or(s)),
@@ -421,11 +427,18 @@ pub fn cone(btor: &str) -> Result<Vec<ConeSignal>, String> {
             if l.op == Op::State {
                 registers.push(id);
             }
-            let Some(name) = &l.symbol else { continue };
+            let Some(raw_name) = l.symbol.as_deref() else {
+                continue;
+            };
+            let name = if l.op == Op::State {
+                raw_name.strip_suffix("$arst").unwrap_or(raw_name)
+            } else {
+                raw_name
+            };
             let width = l.sort.and_then(|s| m.width(s));
             let leaf = name.rsplit('.').next().unwrap_or(name);
             out.push(ConeSignal {
-                name: name.clone(),
+                name: name.to_string(),
                 width: width.unwrap_or(0),
                 kind: match (l.op, width) {
                     (Op::Input, _) => "input",

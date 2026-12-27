@@ -586,6 +586,11 @@ pub struct Request {
     /// emit the `async_progress` fairness/progress constraint unless disabled
     /// or overridden by latch/unclocked-check semantics.
     pub async_progress: bool,
+    /// Model only: when `true` (default), model asynchronous reset registers
+    /// transparently (`q = ite(arst, reset_val, state)` with backing state
+    /// `<name>$arst`) so reset takes effect immediately on the asserting cycle;
+    /// when `false`, async reset takes effect only on the next clock edge.
+    pub transparent_async_reset: bool,
     /// Model only: synthesize branch true/false covers (`check_cov`).
     pub branch_covers: bool,
     /// Model only: synthesize register rise/fall toggle covers (`check_cov`).
@@ -631,6 +636,7 @@ impl Default for Request {
             blast_exclude: Vec::new(),
             async_clock_groups: Vec::new(),
             async_progress: true,
+            transparent_async_reset: true,
             branch_covers: false,
             toggle_covers: false,
             tristate_contention_checks: false,

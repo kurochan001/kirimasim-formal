@@ -471,7 +471,7 @@ pub(super) fn build_mux_cond_btor(
 pub(super) fn build_fsm_state_btor(
     base_btor: &str,
     m: &Model,
-    state_id: u32,
+    obs_id: u32,
     state_sort: u32,
     state_val: u64,
     skip_steps: u32,
@@ -500,7 +500,7 @@ pub(super) fn build_fsm_state_btor(
     let _ = writeln!(extra, "{cval} constd {state_sort} {state_val}");
     let eq = next_id;
     next_id += 1;
-    let _ = writeln!(extra, "{eq} eq {sort1} {state_id} {cval}");
+    let _ = writeln!(extra, "{eq} eq {sort1} {obs_id} {cval}");
 
     let final_cond = if let Some(post_rst) =
         emit_post_rst_gate(&mut extra, &mut next_id, sort1, z1, o1, skip_steps)
@@ -595,6 +595,7 @@ pub(super) fn build_fsm_trans_btor(
     base_btor: &str,
     m: &Model,
     state_id: u32,
+    obs_id: u32,
     state_sort: u32,
     from_val: u64,
     to_val: u64,
@@ -639,10 +640,10 @@ pub(super) fn build_fsm_trans_btor(
     let prev_st_src = if let Some(ce) = clk_edge {
         let upd = next_id;
         next_id += 1;
-        let _ = writeln!(extra, "{upd} ite {state_sort} {ce} {state_id} {prev_st}");
+        let _ = writeln!(extra, "{upd} ite {state_sort} {ce} {obs_id} {prev_st}");
         upd
     } else {
-        state_id
+        obs_id
     };
     let prev_st_nxt = next_id;
     next_id += 1;
@@ -681,7 +682,7 @@ pub(super) fn build_fsm_trans_btor(
     let _ = writeln!(extra, "{eq_from} eq {sort1} {prev_st} {c_from}");
     let eq_to = next_id;
     next_id += 1;
-    let _ = writeln!(extra, "{eq_to} eq {sort1} {state_id} {c_to}");
+    let _ = writeln!(extra, "{eq_to} eq {sort1} {obs_id} {c_to}");
     let arc = next_id;
     next_id += 1;
     let _ = writeln!(extra, "{arc} and {sort1} {eq_from} {eq_to}");
@@ -708,7 +709,12 @@ pub(super) fn build_fsm_trans_btor(
     full
 }
 
-pub(super) fn collect_fsm_constants(m: &Model, state_id: u32, width: u32) -> (BTreeSet<u64>, bool) {
+pub(super) fn collect_fsm_constants(
+    m: &Model,
+    state_id: u32,
+    obs_id: u32,
+    width: u32,
+) -> (BTreeSet<u64>, bool) {
     let mut vals = BTreeSet::new();
     let mut compared_to_const = false;
     let max_val = if width >= 64 {
@@ -728,12 +734,12 @@ pub(super) fn collect_fsm_constants(m: &Model, state_id: u32, width: u32) -> (BT
             Op::Eq | Op::Neq if l.args.len() == 2 => {
                 let a0 = l.args[0].unsigned_abs() as u32;
                 let a1 = l.args[1].unsigned_abs() as u32;
-                if a0 == state_id {
+                if a0 == obs_id || a0 == state_id {
                     if let Some(v) = const_u64(m, a1) {
                         vals.insert(v & max_val);
                         compared_to_const = true;
                     }
-                } else if a1 == state_id {
+                } else if a1 == obs_id || a1 == state_id {
                     if let Some(v) = const_u64(m, a0) {
                         vals.insert(v & max_val);
                         compared_to_const = true;

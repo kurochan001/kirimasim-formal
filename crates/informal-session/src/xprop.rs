@@ -13,17 +13,17 @@
 use crate::app_runner::{run_app_target, AppRunOpts};
 use crate::miter::{
     build_miter_btor2, collect_xprop_sinks, parse_full_model, replay_miter_cex, resolve_signal,
-    MiterSpec,
+    GuardMode, MiterSpec,
 };
 use crate::session::{glob, Session};
 use informal_engine::{LemmaHub, Verdict};
 use informal_ir::{Op, Sort};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static XPROP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -101,6 +101,19 @@ pub struct XpropState {
     pub x_sources: Vec<String>,
     /// Explicit sink targets requested via `-to`.
     pub explicit_targets: Vec<String>,
+    /// Global valid/enable qualifier expression (`-cond`) applied to targets
+    /// without a per-target qualifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cond: Option<String>,
+    /// Per-target valid/enable qualifier expressions (`-to <sig> -cond <expr>`),
+    /// overriding [`Self::cond`] for the named sink.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub target_conds: BTreeMap<String, String>,
+    /// When true (`-cond_known_only`), waive X on the `-cond` qualifier itself
+    /// (`GuardMode::BothTrue`) instead of enforcing
+    /// `!isunknown(valid) && (valid |-> !isunknown(target))` (`GuardMode::CleanAndValid`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cond_known_only: bool,
     /// Active source and sink waivers.
     pub waivers: Vec<XpropWaiver>,
     /// Checked sink items from the most recent `check_xprop -prove` run.
@@ -108,6 +121,37 @@ pub struct XpropState {
 }
 
 impl XpropState {
+    /// Returns the effective `-cond` qualifier for a sink (`target_conds` override > global `cond`).
+    /// Matches exact signal names or top-module-stripped paths (never cross-submodule leaf names).
+    pub fn cond_for_target(&self, top: Option<&str>, raw: &str, resolved: &str) -> Option<&str> {
+        if let Some(c) = self.target_conds.get(raw) {
+            return Some(c.as_str());
+        }
+        if let Some(c) = self.target_conds.get(resolved) {
+            return Some(c.as_str());
+        }
+        let base = resolved
+            .strip_suffix("$oe")
+            .or_else(|| resolved.strip_suffix("$out"))
+            .unwrap_or(resolved);
+        if let Some(c) = self.target_conds.get(base) {
+            return Some(c.as_str());
+        }
+        if let Some(t) = top.filter(|t| !t.is_empty()) {
+            if let Some(stripped) = base.strip_prefix(t).and_then(|r| r.strip_prefix('.')) {
+                if let Some(c) = self.target_conds.get(stripped) {
+                    return Some(c.as_str());
+                }
+            } else {
+                let qualified = format!("{t}.{base}");
+                if let Some(c) = self.target_conds.get(&qualified) {
+                    return Some(c.as_str());
+                }
+            }
+        }
+        self.cond.as_deref()
+    }
+
     /// Re-applies all non-`source_only` waivers to non-proven items in [`Self::items`].
     pub fn reapply_sink_waivers(&mut self) {
         for it in &mut self.items {
@@ -138,8 +182,66 @@ pub fn prove(
         Some(t) => s.task_name(t)?,
         None => s.current_task.clone(),
     };
-    let lowered = s.lower_for_xprop(&task_name)?;
+
+    // Compile each distinct `-cond` expression once as a temporary cover property
+    // before lowering, always removing the temporary properties even on error.
+    let mut distinct_conds: Vec<String> = Vec::new();
+    if let Some(c) = s.xprop.cond.as_deref() {
+        distinct_conds.push(c.to_string());
+    }
+    for c in s.xprop.target_conds.values() {
+        if !distinct_conds.iter().any(|existing| existing == c) {
+            distinct_conds.push(c.clone());
+        }
+    }
+    let mut temp_added: Vec<(String, String)> = Vec::with_capacity(distinct_conds.len());
+    let mut helper_seq = 0usize;
+    for cond_expr in &distinct_conds {
+        let helper_name = loop {
+            let cand = format!("__xprop_cond_{helper_seq}");
+            helper_seq += 1;
+            let full_cand = if task_name == crate::session::EMBEDDED {
+                cand.clone()
+            } else {
+                format!("{task_name}::{cand}")
+            };
+            if !s
+                .props
+                .iter()
+                .any(|p| p.name == full_cand || p.short_name() == cand)
+            {
+                break cand;
+            }
+        };
+        match s.add_property_in(
+            &task_name,
+            crate::session::Kind::Cover,
+            Some(helper_name),
+            cond_expr,
+        ) {
+            Ok(full) => temp_added.push((cond_expr.clone(), full)),
+            Err(e) => {
+                for (_, prev_full) in &temp_added {
+                    s.props.retain(|p| &p.name != prev_full);
+                }
+                return Err(format!("check_xprop -cond `{cond_expr}`: {e}"));
+            }
+        }
+    }
+    let lowered_res = s.lower_for_xprop(&task_name);
+    for (_, temp_full) in &temp_added {
+        s.props.retain(|p| &p.name != temp_full);
+    }
+    let lowered = lowered_res?;
     let m = parse_full_model(&lowered.btor2)?;
+    let mut cond_guards: HashMap<String, i64> = HashMap::with_capacity(temp_added.len());
+    let mut temp_guard_syms: HashSet<String> = HashSet::with_capacity(temp_added.len());
+    for (cond_expr, temp_full) in &temp_added {
+        let sym = crate::session::target_name(temp_full);
+        let guard_ref = resolve_xprop_cond_guard(&m, &sym, cond_expr)?;
+        cond_guards.insert(cond_expr.clone(), guard_ref);
+        temp_guard_syms.insert(sym);
+    }
     let top = s.design.top.clone();
 
     let x_in_syms: HashSet<&str> = lowered
@@ -205,11 +307,13 @@ pub fn prove(
         let is_uninit_x =
             !is_anyconst && (sym.is_some_and(|name| uninit_syms.contains(name)) || is_array);
         let waived_src = sym.is_some_and(|name| {
-            s.xprop
-                .waivers
-                .iter()
-                .filter(|w| w.source_only)
-                .any(|w| glob(&w.pattern, name) || name.contains(w.pattern.as_str()))
+            let base = name.strip_suffix("$arst").unwrap_or(name);
+            s.xprop.waivers.iter().filter(|w| w.source_only).any(|w| {
+                glob(&w.pattern, name)
+                    || name.contains(w.pattern.as_str())
+                    || glob(&w.pattern, base)
+                    || base.contains(w.pattern.as_str())
+            })
         });
         let should_tie = if has_sv_files {
             !is_uninit_x || waived_src
@@ -221,13 +325,17 @@ pub fn prove(
         }
     }
 
-    // 3. Collect target sinks.
-    let mut targets: Vec<(i64, u32, String, String)> = Vec::new();
+    // 3. Collect target sinks (with resolved optional `-cond` guard ref).
+    let mut targets: Vec<(i64, u32, String, String, Option<i64>)> = Vec::new();
     if !s.xprop.explicit_targets.is_empty() {
         for tname in &s.xprop.explicit_targets {
             let r = resolve_signal(&m, top.as_deref(), tname)
                 .map_err(|e| format!("check_xprop -to: {e}"))?;
-            targets.push((r.node_ref, r.width, r.name, "explicit".into()));
+            let guard = s
+                .xprop
+                .cond_for_target(top.as_deref(), tname, &r.name)
+                .and_then(|expr| cond_guards.get(expr).copied());
+            targets.push((r.node_ref, r.width, r.name, "explicit".into(), guard));
         }
     } else {
         let cats = if s.xprop.categories.is_empty() {
@@ -256,7 +364,14 @@ pub fn prove(
             })
             .unwrap_or_default();
         for (nref, w, name, cat) in collect_xprop_sinks(&m, top.as_deref(), &top_outputs, &cats) {
-            targets.push((nref, w, name, cat.to_string()));
+            if temp_guard_syms.contains(&name) {
+                continue;
+            }
+            let guard = s
+                .xprop
+                .cond_for_target(top.as_deref(), &name, &name)
+                .and_then(|expr| cond_guards.get(expr).copied());
+            targets.push((nref, w, name, cat.to_string(), guard));
         }
     }
 
@@ -266,13 +381,19 @@ pub fn prove(
         0
     };
     let timeout = timeout_override.unwrap_or(s.time_limit);
+    let batch_deadline = s.total_time_limit.map(|d| Instant::now() + d);
+    let guard_mode = if s.xprop.cond_known_only {
+        GuardMode::BothTrue
+    } else {
+        GuardMode::CleanAndValid
+    };
     let active_engines = s.active_engines();
     let explicit_filter = !s.engine_filter.is_empty();
     let lemma_hub = LemmaHub::is_enabled().then(|| Arc::new(LemmaHub::new()));
     std::fs::create_dir_all(&s.workdir).map_err(|e| format!("check_xprop: {e}"))?;
 
     let mut items = Vec::with_capacity(targets.len());
-    for (nref, w, name, cat) in targets {
+    for (nref, w, name, cat, guard_ref) in targets {
         let base_name = name
             .strip_suffix("$oe")
             .or_else(|| name.strip_suffix("$out"))
@@ -298,6 +419,21 @@ pub fn prove(
             });
             continue;
         }
+        let target_timeout = match batch_deadline {
+            Some(dl) => dl.saturating_duration_since(Instant::now()).min(timeout),
+            None => timeout,
+        };
+        if s.stop.load(Ordering::SeqCst) || target_timeout.is_zero() {
+            items.push(XpropItem {
+                name,
+                category: cat,
+                status: XpropStatus::Undetermined,
+                engine: None,
+                ms: 0,
+                trace: None,
+            });
+            continue;
+        }
         let spec = MiterSpec {
             diverging_inputs: diverging_inputs.clone(),
             diverging_nodes: diverging_nodes.clone(),
@@ -306,7 +442,8 @@ pub fn prove(
             uninit_states_diverge: true,
             tied_uninit_states: tied_uninit_states.clone(),
             skip_steps,
-            guard_ref: None,
+            guard_ref,
+            guard_mode,
             target: (nref, w, format!("xprop_{name}")),
             emit_trace_outputs: true,
         };
@@ -325,7 +462,7 @@ pub fn prove(
             AppRunOpts {
                 engines: &active_engines,
                 explicit_filter,
-                timeout,
+                timeout: target_timeout,
                 effort: s.effort,
                 max_depth: s.max_trace_length,
                 lemma_hub: lemma_hub.clone(),
@@ -369,6 +506,21 @@ pub fn prove(
     s.xprop.items = items;
     s.xprop.initialized = true;
     Ok(())
+}
+
+fn resolve_xprop_cond_guard(
+    m: &informal_ir::Model,
+    sym: &str,
+    cond_expr: &str,
+) -> Result<i64, String> {
+    m.lines()
+        .find(|l| l.op == Op::Bad && l.symbol.as_deref() == Some(sym))
+        .and_then(|l| l.args.first().copied())
+        .ok_or_else(|| {
+            format!(
+                "check_xprop: failed to locate compiled -cond guard `{cond_expr}` (`{sym}`) in lowered model"
+            )
+        })
 }
 
 fn is_xprop_internal_helper(sym: &str) -> bool {
@@ -436,4 +588,27 @@ pub fn format_report(state: &XpropState) -> String {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cond_for_target_matches_top_relative_not_unrelated_submodule_leaf() {
+        let mut st = XpropState {
+            cond: Some("global_vld".into()),
+            ..Default::default()
+        };
+        st.target_conds.insert("data".into(), "top_data_vld".into());
+        assert_eq!(
+            st.cond_for_target(Some("top"), "top.data", "top.data"),
+            Some("top_data_vld")
+        );
+        // Unrelated submodule leaf `top.u_sub.data` must NOT pick up top-level `data` qualifier.
+        assert_eq!(
+            st.cond_for_target(Some("top"), "top.u_sub.data", "top.u_sub.data"),
+            Some("global_vld")
+        );
+    }
 }

@@ -23,7 +23,7 @@ use super::pa_instrument::{
 };
 use super::power_expr::{extract_domain_controls, BoolExpr, DomainPowerControls};
 use crate::lp::static_rtl::assign_cell_domains;
-use crate::miter::{build_miter_btor2, parse_full_model, MiterSpec};
+use crate::miter::{build_miter_btor2, parse_full_model, GuardMode, MiterSpec};
 use crate::session::{Session, Status};
 
 /// Runs exact 2-copy corruption proofs across all top-level outputs.
@@ -150,6 +150,7 @@ pub fn run_prove_corruption(
             tied_uninit_states: HashSet::new(),
             skip_steps,
             guard_ref,
+            guard_mode: GuardMode::BothTrue,
             target: (obs_ref, obs_w, short.clone()),
             emit_trace_outputs: true,
         };

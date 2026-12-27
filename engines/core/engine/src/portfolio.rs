@@ -77,6 +77,9 @@ pub struct ScheduledEngine {
     pub delay: Duration,
     /// Optional per-engine time cap (clamped to the portfolio deadline).
     pub time_cap: Option<Duration>,
+    /// Optional shed-rank override for [`memory::register`] (defaults to
+    /// [`Engine::shed_rank`] when `None`).
+    pub shed_rank_override: Option<u32>,
 }
 
 impl ScheduledEngine {
@@ -86,6 +89,7 @@ impl ScheduledEngine {
             engine,
             delay: Duration::ZERO,
             time_cap: None,
+            shed_rank_override: None,
         }
     }
 
@@ -95,7 +99,14 @@ impl ScheduledEngine {
             engine,
             delay,
             time_cap: None,
+            shed_rank_override: None,
         }
+    }
+
+    /// Override the memory-pressure shed rank registered for this scheduled launch.
+    pub fn with_shed_rank(mut self, rank: u32) -> Self {
+        self.shed_rank_override = Some(rank);
+        self
     }
 }
 
@@ -410,6 +421,9 @@ pub fn run_scheduled_with_pulse(
                 );
             }
             let (tx, mut ctx, engine) = (tx.clone(), base_ctx.clone(), entry.engine);
+            let shed_rank = entry
+                .shed_rank_override
+                .unwrap_or_else(|| engine.shed_rank());
             ctx.cancel = tok;
             if let Some(cap) = entry.time_cap {
                 ctx.deadline = ctx.deadline.min(Instant::now() + cap);
@@ -417,7 +431,7 @@ pub fn run_scheduled_with_pulse(
             *active_slots += eng_slots;
             *in_flight += 1;
             s.spawn(move || {
-                let _shed = memory::register(engine.name(), engine.shed_rank(), ctx.cancel.clone());
+                let _shed = memory::register(engine.name(), shed_rank, ctx.cancel.clone());
                 let r = engine
                     .check(req, &ctx)
                     .map_err(|e| format!("{}: {e:#}", engine.name()));

@@ -64,9 +64,10 @@ pub fn apply_counter_abstractions(
             }
         }
         let found = m.with_op(Op::State).find(|l| {
-            l.symbol
-                .as_deref()
-                .is_some_and(|sym| cands.iter().any(|c| c == sym))
+            l.symbol.as_deref().is_some_and(|sym| {
+                let base = sym.strip_suffix("$arst").unwrap_or(sym);
+                cands.iter().any(|c| c == sym || c == base)
+            })
         });
         let Some(st_line) = found else {
             return Err(format!(

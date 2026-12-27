@@ -174,6 +174,7 @@ impl Session {
             skip_initial_checks: self.design.skip_initial_checks,
             verify_initial_checks: self.design.verify_initial_checks,
             isunknown_is_false: self.design.isunknown_is_false,
+            transparent_async_reset: self.transparent_async_reset,
             ..Default::default()
         };
         self.design.hierarchy.clear();
@@ -575,6 +576,7 @@ impl Session {
                 .collect(),
             async_clock_groups: self.async_clock_groups.clone(),
             async_progress: self.async_progress,
+            transparent_async_reset: self.transparent_async_reset,
             cover_targets: true,
             precondition_covers: self.preconditions && !branch_covers && !toggle_covers,
             witness_covers: (self.witnesses || self.effort == Effort::Max)

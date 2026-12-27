@@ -475,6 +475,7 @@ pub(super) fn measure_task_unr(
                 &safety_engines,
                 &base_btor,
                 &engine_m,
+                &full_m,
                 &clock_names,
                 skip_steps,
                 active_assumes,

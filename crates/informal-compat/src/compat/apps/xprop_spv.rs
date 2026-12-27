@@ -24,6 +24,8 @@ pub(in crate::compat) fn check_xprop(s: &mut Session, a: &[String]) -> Result<Va
             ("-type", 1),
             ("-x_source", 1),
             ("-to", 1),
+            ("-cond", 1),
+            ("-cond_known_only", 0),
             ("-waiver", 0),
             ("-add", 0),
             ("-source", 0),
@@ -75,6 +77,17 @@ pub(in crate::compat) fn check_xprop(s: &mut Session, a: &[String]) -> Result<Va
         }
         return Err("check_xprop -waiver: expected -add, -list or -clear".into());
     }
+    let cond_arg = match a.val("-cond") {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err("check_xprop -cond: non-empty expression required".into());
+            }
+            Some(trimmed.to_string())
+        }
+        None => None,
+    };
+    let mut prove_known_only_override = false;
     if a.flag("-init") {
         let cats: Vec<String> = a
             .all("-targets")
@@ -102,11 +115,27 @@ pub(in crate::compat) fn check_xprop(s: &mut Session, a: &[String]) -> Result<Va
                     .collect::<Vec<_>>()
             })
             .collect();
+        let mut target_conds = std::collections::BTreeMap::new();
+        let global_cond = if let Some(c) = cond_arg {
+            if !explicit_targets.is_empty() && cats.is_empty() {
+                for t in &explicit_targets {
+                    target_conds.insert(t.clone(), c.clone());
+                }
+                None
+            } else {
+                Some(c)
+            }
+        } else {
+            None
+        };
         s.xprop = crate::xprop::XpropState {
             initialized: true,
             categories: cats,
             x_sources,
             explicit_targets,
+            cond: global_cond,
+            target_conds,
+            cond_known_only: a.flag("-cond_known_only"),
             waivers: Vec::new(),
             items: Vec::new(),
         };
@@ -114,21 +143,61 @@ pub(in crate::compat) fn check_xprop(s: &mut Session, a: &[String]) -> Result<Va
             return Ok(().into());
         }
     } else {
+        let mut configured = false;
         for v in a.all("-x_source") {
             for w in v[0].split_whitespace() {
-                s.xprop.x_sources.push(w.to_string());
+                if !s.xprop.x_sources.iter().any(|x| x == w) {
+                    s.xprop.x_sources.push(w.to_string());
+                }
+                configured = true;
             }
         }
+        let mut added_targets = Vec::new();
         for v in a.all("-to") {
             for w in v[0].split_whitespace() {
-                s.xprop.explicit_targets.push(w.to_string());
+                let target = w.to_string();
+                if !s.xprop.explicit_targets.iter().any(|x| x == &target) {
+                    s.xprop.explicit_targets.push(target.clone());
+                }
+                added_targets.push(target);
+                configured = true;
             }
+        }
+        if let Some(c) = cond_arg {
+            if added_targets.is_empty() {
+                s.xprop.cond = Some(c);
+            } else {
+                for t in &added_targets {
+                    s.xprop.target_conds.insert(t.clone(), c.clone());
+                }
+            }
+            configured = true;
+        }
+        if a.flag("-cond_known_only") {
+            if a.flag("-prove") && !configured {
+                prove_known_only_override = true;
+            } else {
+                s.xprop.cond_known_only = true;
+                configured = true;
+            }
+        }
+        if configured && !a.flag("-prove") && !a.flag("-report") && !a.flag("-list") {
+            s.xprop.initialized = true;
+            return Ok(().into());
         }
     }
     if a.flag("-prove") {
         let timeout = a.val("-time_limit").map(parse_duration).transpose()?;
         if !s.dry_run {
-            crate::xprop::prove(s, a.val("-task"), timeout)?;
+            let saved_known_only = s.xprop.cond_known_only;
+            if prove_known_only_override {
+                s.xprop.cond_known_only = true;
+            }
+            let res = crate::xprop::prove(s, a.val("-task"), timeout);
+            if prove_known_only_override {
+                s.xprop.cond_known_only = saved_known_only;
+            }
+            res?;
         }
         if !a.flag("-report") && !a.flag("-list") {
             return Ok(().into());

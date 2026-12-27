@@ -200,6 +200,7 @@ fn compile_mutant_design(
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
         strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
     };
     if let Ok(cd) = informal_svlang::compile_cached(None, &req) {
@@ -297,6 +298,7 @@ pub fn run_mutant_batch_with_options(
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
         strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
     };
     let spec_cd = informal_svlang::compile_cached(None, &req_spec_init)
@@ -347,6 +349,7 @@ pub fn run_mutant_batch_with_options(
             skip_initial_checks: s.design.skip_initial_checks,
             isunknown_is_false: s.design.isunknown_is_false,
             strict_case_eq: s.design.strict_case_eq,
+            transparent_async_reset: s.transparent_async_reset,
             ..Default::default()
         };
         let l_spec_lec = informal_svlang::lower_from_compiled(&spec_cd, &req_spec_lec);
@@ -386,6 +389,7 @@ pub fn run_mutant_batch_with_options(
                     skip_initial_checks: s.design.skip_initial_checks,
                     isunknown_is_false: s.design.isunknown_is_false,
                     strict_case_eq: s.design.strict_case_eq,
+                    transparent_async_reset: s.transparent_async_reset,
                     ..Default::default()
                 };
                 let l_imp_lec = informal_svlang::lower_from_compiled(&imp_cd, &req_imp_lec);
@@ -504,6 +508,7 @@ pub fn run_mutant_batch_with_options(
             skip_initial_checks: s.design.skip_initial_checks,
             isunknown_is_false: s.design.isunknown_is_false,
             strict_case_eq: s.design.strict_case_eq,
+            transparent_async_reset: s.transparent_async_reset,
             ..Default::default()
         };
         let l_spec_sec = informal_svlang::lower_from_compiled(&spec_cd, &req_spec_sec);
@@ -569,6 +574,7 @@ pub fn run_mutant_batch_with_options(
                         skip_initial_checks: s.design.skip_initial_checks,
                         isunknown_is_false: s.design.isunknown_is_false,
                         strict_case_eq: s.design.strict_case_eq,
+                        transparent_async_reset: s.transparent_async_reset,
                         ..Default::default()
                     };
                     let l_imp_sec = informal_svlang::lower_from_compiled(&imp_cd, &req_imp_sec);

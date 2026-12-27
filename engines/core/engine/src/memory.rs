@@ -41,7 +41,7 @@ use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 static BUDGET: AtomicU64 = AtomicU64::new(0);
-static HARD: AtomicU64 = AtomicU64::new(0);
+static LIMITS: Mutex<(u64, u64)> = Mutex::new((0, 0));
 static OVER: AtomicBool = AtomicBool::new(false);
 static START: Once = Once::new();
 static CGROUP: OnceLock<Option<Cgroup>> = OnceLock::new();
@@ -52,6 +52,7 @@ static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
 pub const MEMOUT_EXIT: i32 = 3;
 
 /// Query the OS page size in bytes (`sysconf(_SC_PAGESIZE)` on Unix, fallback 4096).
+#[cfg(any(not(target_os = "macos"), test))]
 fn os_page_size() -> u64 {
     static PAGE_SIZE: OnceLock<u64> = OnceLock::new();
     *PAGE_SIZE.get_or_init(|| {
@@ -89,19 +90,102 @@ fn os_page_size() -> u64 {
     })
 }
 
-/// Resident set size of this process in bytes (Linux; `None` elsewhere).
+/// Resident set size of this process in bytes (Linux and macOS; `None` elsewhere).
 pub fn rss_bytes() -> Option<u64> {
-    let s = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = s.split_whitespace().nth(1)?.parse().ok()?;
-    Some(pages.saturating_mul(os_page_size()))
+    #[cfg(target_os = "macos")]
+    {
+        #[repr(C)]
+        struct TimeValue {
+            seconds: i32,
+            microseconds: i32,
+        }
+        #[repr(C)]
+        struct MachTaskBasicInfo {
+            virtual_size: u64,
+            resident_size: u64,
+            resident_size_max: u64,
+            user_time: TimeValue,
+            system_time: TimeValue,
+            policy: i32,
+            suspend_count: i32,
+        }
+        const MACH_TASK_BASIC_INFO: u32 = 20;
+        const KERN_SUCCESS: i32 = 0;
+        extern "C" {
+            static mach_task_self_: u32;
+            fn task_info(
+                target_task: u32,
+                flavor: u32,
+                task_info_out: *mut std::ffi::c_void,
+                task_info_out_cnt: *mut u32,
+            ) -> i32;
+        }
+        let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::zeroed();
+        let mut count =
+            (std::mem::size_of::<MachTaskBasicInfo>() / std::mem::size_of::<u32>()) as u32;
+        // SAFETY: `mach_task_self_` is a read-only port constant exported by
+        // libSystem; `info` is valid writable storage sized to `count` u32 words.
+        let kr = unsafe {
+            task_info(
+                mach_task_self_,
+                MACH_TASK_BASIC_INFO,
+                info.as_mut_ptr().cast(),
+                &mut count,
+            )
+        };
+        if kr == KERN_SUCCESS {
+            // SAFETY: `task_info` succeeded and initialized `info`.
+            let info = unsafe { info.assume_init() };
+            return (info.resident_size > 0).then_some(info.resident_size);
+        }
+        None
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let s = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = s.split_whitespace().nth(1)?.parse().ok()?;
+        Some(pages.saturating_mul(os_page_size()))
+    }
 }
 
-/// Total physical memory in bytes (Linux; `None` elsewhere).
+/// Total physical memory in bytes (Linux and macOS; `None` elsewhere).
 pub fn total_bytes() -> Option<u64> {
-    let s = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let line = s.lines().find(|l| l.starts_with("MemTotal:"))?;
-    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kb * 1024)
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn sysctlbyname(
+                name: *const std::ffi::c_char,
+                oldp: *mut std::ffi::c_void,
+                oldlenp: *mut usize,
+                newp: *const std::ffi::c_void,
+                newlen: usize,
+            ) -> std::ffi::c_int;
+        }
+        let mut mem: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        // SAFETY: `hw.memsize` is a NUL-terminated static C string and `mem`
+        // points to valid writable storage of `len` bytes.
+        let rc = unsafe {
+            sysctlbyname(
+                c"hw.memsize".as_ptr(),
+                (&mut mem as *mut u64).cast(),
+                &mut len,
+                std::ptr::null(),
+                0,
+            )
+        };
+        if rc == 0 && len == std::mem::size_of::<u64>() && mem > 0 {
+            return Some(mem);
+        }
+        None
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let s = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let line = s.lines().find(|l| l.starts_with("MemTotal:"))?;
+        let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb * 1024)
+    }
 }
 
 /// The cgroup (v2) this process is in, when it has its own memory limit.
@@ -213,7 +297,7 @@ pub enum Level {
 
 /// Classify `usage` against `budget` and `hard` limits.
 pub fn level(usage: u64, budget: u64, hard: u64) -> Level {
-    if budget == 0 {
+    if budget == 0 || hard == 0 {
         Level::Under
     } else if usage >= hard {
         Level::Memout
@@ -272,9 +356,12 @@ pub fn set_budget(bytes: u64) {
             budget >> 20
         );
     }
-    let budget = if bytes == 0 { 0 } else { budget };
-    HARD.store(hard, Ordering::Relaxed);
-    BUDGET.store(budget, Ordering::Relaxed);
+    let (budget, hard) = if bytes == 0 { (0, 0) } else { (budget, hard) };
+    {
+        let mut guard = LIMITS.lock().unwrap_or_else(|p| p.into_inner());
+        *guard = (budget, hard);
+        BUDGET.store(budget, Ordering::Release);
+    }
     if budget == 0 || usage_bytes().is_none() {
         OVER.store(false, Ordering::Relaxed);
         return;
@@ -283,7 +370,7 @@ pub fn set_budget(bytes: u64) {
         std::thread::Builder::new()
             .name("informal-mem".into())
             .spawn(|| loop {
-                let (b, h) = (BUDGET.load(Ordering::Relaxed), HARD.load(Ordering::Relaxed));
+                let (b, h) = *LIMITS.lock().unwrap_or_else(|p| p.into_inner());
                 let u = usage_bytes().unwrap_or(0);
                 match level(u, b, h) {
                     Level::Memout => memout(u, b, h),
@@ -447,7 +534,7 @@ fn trim() {
 
 /// Current configured soft memory budget in bytes (`0` when disabled).
 pub fn budget() -> u64 {
-    BUDGET.load(Ordering::Relaxed)
+    BUDGET.load(Ordering::Acquire)
 }
 
 /// True while the process is over its budget.
@@ -470,6 +557,18 @@ mod tests {
             assert!(u > 0);
         }
         assert!(!exceeded());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn rss_and_total_bytes_return_positive_values_on_macos_and_linux() {
+        let r = rss_bytes().expect("rss_bytes must return Some on macOS/Linux");
+        let t = total_bytes().expect("total_bytes must return Some on macOS/Linux");
+        assert!(r > 0, "rss_bytes must be > 0, got {r}");
+        assert!(t > 0, "total_bytes must be > 0, got {t}");
+        assert!(r < t, "rss_bytes ({r}) must be < total_bytes ({t})");
+        let u = usage_bytes().expect("usage_bytes must return Some on macOS/Linux");
+        assert!(u > 0, "usage_bytes must be > 0, got {u}");
     }
 
     #[test]
@@ -524,8 +623,25 @@ mod tests {
         assert_eq!(level(1000, b, h), Level::Under);
         assert_eq!(level(1001, b, h), Level::Over);
         assert_eq!(level(1100, b, h), Level::Memout);
-        // Budget 0 is off, whatever the usage.
+        // Budget 0 or hard 0 is off, whatever the usage.
         assert_eq!(level(u64::MAX, 0, 0), Level::Under);
+        assert_eq!(level(u64::MAX, 4 << 30, 0), Level::Under);
+        assert_eq!(level(1 << 20, 4 << 30, 0), Level::Under);
+    }
+
+    #[test]
+    fn rapid_budget_toggling_never_tears_limits_or_memouts() {
+        let cap = 4u64 << 30;
+        for _ in 0..200 {
+            set_budget(cap);
+            let (b, h) = *LIMITS.lock().unwrap_or_else(|p| p.into_inner());
+            assert!(b > 0 && h >= b, "limits must be paired: b={b} h={h}");
+            set_budget(0);
+            let (b0, h0) = *LIMITS.lock().unwrap_or_else(|p| p.into_inner());
+            assert_eq!((b0, h0), (0, 0));
+        }
+        assert_eq!(budget(), 0);
+        assert!(!exceeded());
     }
 
     fn shedable(id: u64, rank: u32, shed_at: Option<Instant>) -> Shedable {

@@ -3,13 +3,14 @@
 //! single-parse Btor2 COI pruning, lazy `.trace.btor2` emission, and bounded
 //! parallel multi-property execution sharing one [`LemmaHub`].
 
+use super::backpressure::{budget_for, effective_parallel_workers, AdmissionGate};
 use super::prove::{CheckOneOpts, CheckOneOutcome, LazyTrace};
 use super::types::*;
 use super::{
     concise_lowering_error, drop_assumptions, has_target, only_target, target_name, trace_model,
 };
 use crate::progress::Tracker;
-use informal_engine::{Engine, LemmaHub, ScheduleConfig};
+use informal_engine::{Engine, LemmaHub};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -147,35 +148,15 @@ impl Session {
         halt
     }
 
-    /// Resolve `(concurrent_property_workers, per_property_portfolio_slot_cap)`
-    /// for a batch of `count` properties without oversubscribing host CPU cores.
-    fn effective_parallel_workers(&self, count: usize) -> (usize, Option<usize>) {
-        if count <= 1 || self.prove_parallel == 1 {
-            return (1, None);
-        }
-        let cores = std::thread::available_parallelism()
-            .map(usize::from)
-            .unwrap_or(1);
-        let host_slots = ScheduleConfig::default_for_host().max_slots;
-        let effective_budget = if host_slots == 0 {
-            cores.max(1)
-        } else {
-            host_slots
-        };
-        let workers = if self.prove_parallel == 0 {
-            if cores <= 1 {
-                1
-            } else {
-                (effective_budget / 2).clamp(1, 4).min(count)
-            }
-        } else {
-            self.prove_parallel.min(count).max(1)
-        };
-        if workers <= 1 {
-            (1, None)
-        } else {
-            (workers, Some((effective_budget / workers).max(1)))
-        }
+    fn batch_has_liveness(
+        &self,
+        targets: &[usize],
+        parsed_model: Option<&informal_ir::Model>,
+    ) -> bool {
+        targets
+            .iter()
+            .any(|&i| self.is_liveness_prop(&self.props[i]))
+            || parsed_model.is_some_and(|m| m.lines().any(|l| l.op == informal_ir::Op::Justice))
     }
 
     /// The per-property loop of [`Self::prove`], supporting single-pass,
@@ -274,7 +255,9 @@ impl Session {
                     && self.time_limit >= Duration::from_millis(400)
             }
         };
-        let (workers, slot_cap) = self.effective_parallel_workers(targets.len());
+        let has_liveness = self.batch_has_liveness(targets, ctx.parsed_model);
+        let (workers, slot_cap) =
+            effective_parallel_workers(self.prove_parallel, targets.len(), has_liveness);
         if !two_pass {
             if let Some(t) = ctx.tracker {
                 t.set_phase(None);
@@ -310,7 +293,12 @@ impl Session {
             if let Some(t) = ctx.tracker {
                 t.set_phase(Some("converge"));
             }
-            let (p2_workers, p2_slot_cap) = self.effective_parallel_workers(pending.len());
+            let p2_live = pending
+                .iter()
+                .any(|&(_, i, _, _)| self.is_liveness_prop(&self.props[i]))
+                || has_liveness;
+            let (p2_workers, p2_slot_cap) =
+                effective_parallel_workers(self.prove_parallel, pending.len(), p2_live);
             if p2_workers <= 1 {
                 return self.run_converge_seq(targets.len(), &pending, &ctx);
             }
@@ -378,6 +366,7 @@ impl Session {
         for &i in targets {
             self.props[i].trace = None;
         }
+        let gate = AdmissionGate::new();
         let next_idx = AtomicUsize::new(0);
         let outcomes: Mutex<Vec<Option<CheckOneOutcome>>> =
             Mutex::new((0..targets.len()).map(|_| None).collect());
@@ -385,12 +374,13 @@ impl Session {
         std::thread::scope(|sc| {
             let sess: &Session = self;
             for _ in 0..workers {
+                let gate = &gate;
                 let next_idx = &next_idx;
                 let outcomes = &outcomes;
                 sc.spawn(move || loop {
-                    if sess.stop.load(Ordering::SeqCst) {
+                    let Some(_permit) = gate.acquire(&sess.stop, ctx.batch_deadline) else {
                         break;
-                    }
+                    };
                     let k = next_idx.fetch_add(1, Ordering::Relaxed);
                     if k >= targets.len() {
                         break;
@@ -568,6 +558,7 @@ impl Session {
             Settled(CheckOneOutcome),
             Deferred(CheckOneOutcome, PreparedTarget<'a>, Duration),
         }
+        let gate = AdmissionGate::new();
         let next_idx = AtomicUsize::new(0);
         let slots: Mutex<Vec<Option<SweepSlot<'a>>>> =
             Mutex::new((0..targets.len()).map(|_| None).collect());
@@ -575,12 +566,13 @@ impl Session {
         std::thread::scope(|sc| {
             let sess: &Session = self;
             for _ in 0..workers {
+                let gate = &gate;
                 let next_idx = &next_idx;
                 let slots = &slots;
                 sc.spawn(move || loop {
-                    if sess.stop.load(Ordering::SeqCst) {
+                    let Some(_permit) = gate.acquire(&sess.stop, ctx.batch_deadline) else {
                         break;
-                    }
+                    };
                     let k = next_idx.fetch_add(1, Ordering::Relaxed);
                     if k >= targets.len() {
                         break;
@@ -727,6 +719,7 @@ impl Session {
         workers: usize,
         slot_cap: Option<usize>,
     ) -> (usize, bool) {
+        let gate = AdmissionGate::new();
         let next_idx = AtomicUsize::new(0);
         let outcomes: Mutex<Vec<Option<CheckOneOutcome>>> =
             Mutex::new((0..pending.len()).map(|_| None).collect());
@@ -734,12 +727,13 @@ impl Session {
         std::thread::scope(|sc| {
             let sess: &Session = self;
             for _ in 0..workers {
+                let gate = &gate;
                 let next_idx = &next_idx;
                 let outcomes = &outcomes;
                 sc.spawn(move || loop {
-                    if sess.stop.load(Ordering::SeqCst) {
+                    let Some(_permit) = gate.acquire(&sess.stop, ctx.batch_deadline) else {
                         break;
-                    }
+                    };
                     let p_idx = next_idx.fetch_add(1, Ordering::Relaxed);
                     if p_idx >= pending.len() {
                         break;
@@ -799,16 +793,6 @@ impl Session {
         }
         self.publish_snapshot();
         (total_targets, stopped)
-    }
-}
-
-fn budget_for(batch_deadline: Option<Instant>, cap: Duration) -> Option<Duration> {
-    match batch_deadline {
-        None => Some(cap),
-        Some(dl) => {
-            let rem = dl.saturating_duration_since(Instant::now());
-            (!rem.is_zero()).then(|| cap.min(rem))
-        }
     }
 }
 

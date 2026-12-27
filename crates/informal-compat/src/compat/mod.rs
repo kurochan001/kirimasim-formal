@@ -282,6 +282,7 @@ const COMMON: &[(&str, Body)] = &[
     ("set_vacuity", tasks::set_vacuity),
     ("set_engines", props::set_engines),
     ("set_prove_parallel", prove_cmd::set_prove_parallel),
+    ("set_prove_max_memory", prove_cmd::set_prove_max_memory),
     ("set_prove_cache", tasks::set_prove_cache),
     ("set_prove_cache_path", tasks::set_prove_cache_path),
     ("set_prove_cache_mode", tasks::set_prove_cache_mode),

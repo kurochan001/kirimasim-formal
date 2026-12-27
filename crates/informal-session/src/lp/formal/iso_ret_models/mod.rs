@@ -209,6 +209,7 @@ pub fn build_pa_model_with_skip(
                             if let Some(st_sym) = st.symbol.as_deref() {
                                 if st_sym.starts_with("informal_reg_")
                                     || st_sym.starts_with("informal_data_")
+                                    || st_sym.strip_suffix("$arst") == Some(sym)
                                 {
                                     state_effective_sym
                                         .entry(aid)
@@ -236,7 +237,11 @@ pub fn build_pa_model_with_skip(
         let eff_sym = state_effective_sym
             .get(&l.id)
             .map(String::as_str)
-            .or(l.symbol.as_deref());
+            .or_else(|| {
+                l.symbol
+                    .as_deref()
+                    .map(|s| s.strip_suffix("$arst").unwrap_or(s))
+            });
         let Some(sym) = eff_sym else {
             continue;
         };
@@ -267,7 +272,11 @@ pub fn build_pa_model_with_skip(
             let sym = state_effective_sym
                 .get(&l.id)
                 .map(String::as_str)
-                .or(l.symbol.as_deref())
+                .or_else(|| {
+                    l.symbol
+                        .as_deref()
+                        .map(|s| s.strip_suffix("$arst").unwrap_or(s))
+                })
                 .unwrap_or("st");
             let rel = strip_top_prefix(sym, top);
             let rel_upf = rel.replace('.', "/");

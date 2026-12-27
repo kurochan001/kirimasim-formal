@@ -253,7 +253,11 @@ pub fn select_for_features(
 ///
 /// - Under `explicit_filter`, returns [`select_for_features`] verbatim in Wave 0
 ///   with [`ScheduleConfig::unlimited`].
-/// - Under `Effort::Low` or liveness/array/combinational cones, preserves hard
+/// - For liveness (`justice > 0`), stages native provers (`klive`, `rlive`) and
+///   one lightweight lasso finder in Wave 0, one `l2s` IC3 prover in Wave 1
+///   (single-worker when `slot_cap <= 2`, multi-worker when `slot_cap >= 3`),
+///   and remaining `l2s` fallback engines in Wave 2 with elevated `shed_rank`.
+/// - Under `Effort::Low` or array/combinational cones, preserves hard
 ///   capability routing in Wave 0 ordered by fallback priority.
 /// - For sequential safety models at `Standard+`, delegates to the Phase 3
 ///   learned Ridge ranker (`INFORMAL_SELECTOR=rules` falls back to static rules).
@@ -263,6 +267,20 @@ pub fn plan_for_features(
     explicit_filter: bool,
     effort: Effort,
     timeout: Duration,
+) -> PortfolioPlan {
+    plan_for_features_with_slots(engines, f, explicit_filter, effort, timeout, None)
+}
+
+/// [`plan_for_features`] with an optional caller-imposed per-property slot cap
+/// (used by parallel multi-property proving to keep each property's portfolio
+/// within its share of host CPU slots).
+pub fn plan_for_features_with_slots(
+    engines: &[Arc<dyn Engine>],
+    f: &Features,
+    explicit_filter: bool,
+    effort: Effort,
+    timeout: Duration,
+    max_slots_override: Option<usize>,
 ) -> PortfolioPlan {
     if explicit_filter {
         let chosen = select_for_features(engines, f, true, effort);
@@ -277,9 +295,18 @@ pub fn plan_for_features(
             config,
         };
     }
-    let host_cfg = ScheduleConfig::default_for_host();
-    if effort == Effort::Low || f.justice > 0 || f.array_states > 0 || f.has_arrays || f.states == 0
-    {
+    let mut host_cfg = ScheduleConfig::default_for_host();
+    if let Some(slots) = max_slots_override {
+        host_cfg.max_slots = if host_cfg.max_slots == 0 {
+            slots
+        } else {
+            host_cfg.max_slots.min(slots)
+        };
+    }
+    if f.justice > 0 {
+        return plan_liveness(engines, f, effort, timeout, host_cfg);
+    }
+    if effort == Effort::Low || f.array_states > 0 || f.has_arrays || f.states == 0 {
         let mut wave0 = select_for_features(engines, f, false, effort);
         wave0.sort_by_key(|e| base_priority(e, f));
         return PortfolioPlan {
@@ -322,6 +349,219 @@ pub fn plan_for_features(
     PortfolioPlan { schedule, config }
 }
 
+fn liveness_wave_delays(timeout: Duration) -> (Duration, Duration) {
+    let w1 = if timeout >= Duration::from_secs(5) {
+        (timeout / 10).clamp(Duration::from_millis(1500), Duration::from_secs(2))
+    } else {
+        (timeout / 3)
+            .max(Duration::from_millis(100))
+            .min(Duration::from_millis(1500))
+    };
+    let w2 = if timeout >= Duration::from_secs(10) {
+        (w1 * 2).max(Duration::from_secs(4))
+    } else {
+        (w1 * 2).max(w1 + Duration::from_millis(100))
+    };
+    (w1, w2)
+}
+
+fn liveness_wave2_priority(e: &Arc<dyn Engine>) -> u8 {
+    let c = e.capabilities();
+    match c.kind {
+        EngineKind::KInduction => 0,
+        EngineKind::Hybrid => 1,
+        EngineKind::Car => 2,
+        EngineKind::Ic3 => 3,
+        EngineKind::Interpolation => 4,
+        EngineKind::Bdd => 5,
+        EngineKind::Swarm => 6,
+        EngineKind::Bmc => 7,
+        _ => 8,
+    }
+}
+
+fn elevate_shed_rank(e: &Arc<dyn Engine>, floor: u32) -> Option<u32> {
+    let base = e.shed_rank();
+    if base == 0 {
+        None
+    } else {
+        Some(base.max(floor))
+    }
+}
+
+fn liveness_wave2_shed_rank(e: &Arc<dyn Engine>) -> Option<u32> {
+    let c = e.capabilities();
+    let floor = match c.kind {
+        EngineKind::Bdd | EngineKind::Interpolation | EngineKind::Swarm => 8,
+        EngineKind::Bmc if c.deep_step => 8,
+        _ => 6,
+    };
+    elevate_shed_rank(e, floor)
+}
+
+fn plan_liveness(
+    engines: &[Arc<dyn Engine>],
+    f: &Features,
+    effort: Effort,
+    timeout: Duration,
+    host_cfg: ScheduleConfig,
+) -> PortfolioPlan {
+    let mut pool = select_for_features(engines, f, false, effort);
+    if !portfolio::staged_enabled() {
+        pool.sort_by_key(|e| base_priority(e, f));
+        return PortfolioPlan {
+            schedule: pool.into_iter().map(ScheduledEngine::immediate).collect(),
+            config: host_cfg,
+        };
+    }
+
+    let (w1_delay, w2_delay) = liveness_wave_delays(timeout);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut schedule: Vec<ScheduledEngine> = Vec::new();
+
+    // Wave 0 (t = 0s): native non-l2s liveness provers (klive, rlive) + 1 lightweight lasso finder (bmc).
+    let mut native: Vec<Arc<dyn Engine>> = pool
+        .iter()
+        .filter(|e| e.capabilities().kind == EngineKind::Liveness)
+        .cloned()
+        .collect();
+    native.sort_by_key(|e| (e.capabilities().min_effort, e.name().to_string()));
+    for e in native {
+        if seen.insert(e.name().to_string()) {
+            schedule.push(ScheduledEngine::immediate(e));
+        }
+    }
+
+    let light_bmc = pool
+        .iter()
+        .find(|e| {
+            let c = e.capabilities();
+            c.kind == EngineKind::Bmc && !c.deep_step && c.min_effort <= Effort::Low
+        })
+        .or_else(|| {
+            pool.iter().find(|e| {
+                let c = e.capabilities();
+                c.kind == EngineKind::Bmc && !c.deep_step
+            })
+        })
+        .cloned();
+    if let Some(e) = light_bmc {
+        if seen.insert(e.name().to_string()) {
+            schedule.push(ScheduledEngine::immediate(e));
+        }
+    }
+
+    // Wave 1 (delayed +1.5s..2s): 1 primary l2s IC3 prover
+    // (single-worker IC3 when slot_cap <= 2, multi-worker IC3 when slot_cap >= 3 or unlimited).
+    let prefer_single = host_cfg.max_slots > 0 && host_cfg.max_slots <= 2;
+    let primary_ic3 = if prefer_single {
+        pool.iter()
+            .find(|e| {
+                let c = e.capabilities();
+                c.kind == EngineKind::Ic3
+                    && !c.multi_worker
+                    && c.min_effort <= Effort::Low
+                    && !seen.contains(e.name())
+            })
+            .or_else(|| {
+                pool.iter().find(|e| {
+                    let c = e.capabilities();
+                    c.kind == EngineKind::Ic3 && !c.multi_worker && !seen.contains(e.name())
+                })
+            })
+            .or_else(|| {
+                pool.iter()
+                    .find(|e| e.capabilities().kind == EngineKind::Ic3 && !seen.contains(e.name()))
+            })
+            .cloned()
+    } else {
+        pool.iter()
+            .find(|e| {
+                let c = e.capabilities();
+                c.kind == EngineKind::Ic3 && c.multi_worker && !seen.contains(e.name())
+            })
+            .or_else(|| {
+                pool.iter().find(|e| {
+                    let c = e.capabilities();
+                    c.kind == EngineKind::Ic3
+                        && !c.multi_worker
+                        && c.min_effort <= Effort::Low
+                        && !seen.contains(e.name())
+                })
+            })
+            .or_else(|| {
+                pool.iter()
+                    .find(|e| e.capabilities().kind == EngineKind::Ic3 && !seen.contains(e.name()))
+            })
+            .cloned()
+    };
+
+    let mut skip_peers: HashSet<String> = HashSet::new();
+    if let Some(e) = primary_ic3 {
+        let wave1_t = if schedule.is_empty() {
+            Duration::ZERO
+        } else {
+            w1_delay
+        };
+        let mut entry = ScheduledEngine::delayed(e.clone(), wave1_t);
+        if let Some(rank) = elevate_shed_rank(&e, 4) {
+            entry = entry.with_shed_rank(rank);
+        }
+        seen.insert(e.name().to_string());
+        schedule.push(entry);
+
+        // Skip the unselected sibling IC3 (ic3-mt when slot-capped, or redundant
+        // low-effort single-worker ic3 when ic3-mt was selected), while keeping
+        // high-effort IC3 variants (e.g. ic3-inn) eligible for Wave 2.
+        for peer in &pool {
+            if seen.contains(peer.name()) {
+                continue;
+            }
+            let c = peer.capabilities();
+            if c.kind != EngineKind::Ic3 {
+                continue;
+            }
+            if (prefer_single && c.multi_worker)
+                || (!prefer_single && !c.multi_worker && c.min_effort <= Effort::Low)
+            {
+                skip_peers.insert(peer.name().to_string());
+            }
+        }
+    }
+
+    // Wave 2 (delayed further): remaining l2s fallback engines with elevated shed_rank
+    // so heavy l2s/bdd/imc/swarm engines are shed first before native klive/rlive.
+    let mut wave2: Vec<Arc<dyn Engine>> = pool
+        .into_iter()
+        .filter(|e| !seen.contains(e.name()) && !skip_peers.contains(e.name()))
+        .collect();
+    if effort == Effort::Standard {
+        for e in select_for_features(engines, f, false, Effort::High) {
+            if !seen.contains(e.name())
+                && !skip_peers.contains(e.name())
+                && !wave2.iter().any(|w| w.name() == e.name())
+            {
+                wave2.push(e);
+            }
+        }
+    }
+    wave2.sort_by_key(|e| (liveness_wave2_priority(e), e.name().to_string()));
+    for e in wave2 {
+        if seen.insert(e.name().to_string()) {
+            let mut entry = ScheduledEngine::delayed(e.clone(), w2_delay);
+            if let Some(rank) = liveness_wave2_shed_rank(&e) {
+                entry = entry.with_shed_rank(rank);
+            }
+            schedule.push(entry);
+        }
+    }
+
+    PortfolioPlan {
+        schedule,
+        config: host_cfg,
+    }
+}
+
 /// Build a staged-wave portfolio schedule from structural [`Features`].
 pub fn schedule_for_features(
     engines: &[Arc<dyn Engine>],
@@ -341,6 +581,19 @@ pub fn plan_for_btor_with_effort(
     effort: Effort,
     timeout: Duration,
 ) -> PortfolioPlan {
+    plan_for_btor_with_effort_and_slots(engines, btor_text, explicit_filter, effort, timeout, None)
+}
+
+/// Complete staged-wave [`PortfolioPlan`] for a Btor2 model text with an optional
+/// per-property slot cap override.
+pub fn plan_for_btor_with_effort_and_slots(
+    engines: &[Arc<dyn Engine>],
+    btor_text: &str,
+    explicit_filter: bool,
+    effort: Effort,
+    timeout: Duration,
+    max_slots_override: Option<usize>,
+) -> PortfolioPlan {
     let Ok(m) = informal_ir::parse(btor_text) else {
         return PortfolioPlan {
             schedule: engines
@@ -351,12 +604,27 @@ pub fn plan_for_btor_with_effort(
             config: if explicit_filter {
                 ScheduleConfig::unlimited()
             } else {
-                ScheduleConfig::default_for_host()
+                let mut cfg = ScheduleConfig::default_for_host();
+                if let Some(slots) = max_slots_override {
+                    cfg.max_slots = if cfg.max_slots == 0 {
+                        slots
+                    } else {
+                        cfg.max_slots.min(slots)
+                    };
+                }
+                cfg
             },
         };
     };
     let f = Features::of(&m);
-    plan_for_features(engines, &f, explicit_filter, effort, timeout)
+    plan_for_features_with_slots(
+        engines,
+        &f,
+        explicit_filter,
+        effort,
+        timeout,
+        max_slots_override,
+    )
 }
 
 /// Complete staged-wave [`PortfolioPlan`] for AIGER header `bytes`.
@@ -428,348 +696,5 @@ pub fn plan_for_model(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Capabilities, CheckRequest, EngineResult, ModelFormat, RunContext, Verdict};
-
-    struct Stub {
-        name: &'static str,
-        caps: Capabilities,
-    }
-
-    impl Engine for Stub {
-        fn name(&self) -> &str {
-            self.name
-        }
-        fn capabilities(&self) -> Capabilities {
-            self.caps.clone()
-        }
-        fn check(&self, _req: &CheckRequest, _ctx: &RunContext) -> anyhow::Result<EngineResult> {
-            Ok(EngineResult {
-                engine: self.name.into(),
-                verdict: Verdict::Unknown {
-                    reason: "stub".into(),
-                },
-                wall_ms: 0,
-                witness: None,
-                certificate: None,
-            })
-        }
-    }
-
-    fn stub(name: &'static str, caps: Capabilities) -> Arc<dyn Engine> {
-        Arc::new(Stub { name, caps })
-    }
-
-    fn fleet() -> Vec<Arc<dyn Engine>> {
-        let bit_formats = vec![ModelFormat::Aiger, ModelFormat::Btor2];
-        vec![
-            stub(
-                "bmc-1",
-                Capabilities {
-                    formats: bit_formats.clone(),
-                    finds_bugs: true,
-                    liveness: true,
-                    domain: EngineDomain::BitLevel,
-                    kind: EngineKind::Bmc,
-                    min_effort: Effort::Low,
-                    certifies: true,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "bmc-65",
-                Capabilities {
-                    formats: bit_formats.clone(),
-                    finds_bugs: true,
-                    liveness: true,
-                    domain: EngineDomain::BitLevel,
-                    kind: EngineKind::Bmc,
-                    min_effort: Effort::Standard,
-                    certifies: true,
-                    deep_step: true,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "kind",
-                Capabilities {
-                    formats: bit_formats.clone(),
-                    proves: true,
-                    finds_bugs: true,
-                    liveness: true,
-                    domain: EngineDomain::BitLevel,
-                    kind: EngineKind::KInduction,
-                    min_effort: Effort::Low,
-                    certifies: true,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "ic3-single",
-                Capabilities {
-                    formats: bit_formats.clone(),
-                    proves: true,
-                    finds_bugs: true,
-                    liveness: true,
-                    domain: EngineDomain::BitLevel,
-                    kind: EngineKind::Ic3,
-                    min_effort: Effort::Low,
-                    certifies: true,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "ic3-mt",
-                Capabilities {
-                    formats: bit_formats.clone(),
-                    proves: true,
-                    finds_bugs: true,
-                    liveness: true,
-                    domain: EngineDomain::BitLevel,
-                    kind: EngineKind::Ic3,
-                    min_effort: Effort::Standard,
-                    certifies: true,
-                    multi_worker: true,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "klive",
-                Capabilities {
-                    formats: bit_formats.clone(),
-                    proves: true,
-                    finds_bugs: true,
-                    liveness: true,
-                    domain: EngineDomain::BitLevel,
-                    kind: EngineKind::Liveness,
-                    min_effort: Effort::Low,
-                    certifies: true,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "wbmc",
-                Capabilities {
-                    formats: vec![ModelFormat::Btor2],
-                    finds_bugs: true,
-                    domain: EngineDomain::WordLevel,
-                    kind: EngineKind::Bmc,
-                    arrays: true,
-                    min_effort: Effort::Low,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "wkind",
-                Capabilities {
-                    formats: vec![ModelFormat::Btor2],
-                    proves: true,
-                    finds_bugs: true,
-                    domain: EngineDomain::WordLevel,
-                    kind: EngineKind::KInduction,
-                    arrays: true,
-                    min_effort: Effort::Standard,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "bdd",
-                Capabilities {
-                    formats: bit_formats,
-                    proves: true,
-                    finds_bugs: true,
-                    domain: EngineDomain::BitLevel,
-                    kind: EngineKind::Bdd,
-                    min_effort: Effort::Standard,
-                    max_state_bits: Some(200),
-                    certifies: true,
-                    ..Default::default()
-                },
-            ),
-            stub(
-                "heavy-signoff",
-                Capabilities {
-                    formats: vec![ModelFormat::Btor2],
-                    proves: true,
-                    domain: EngineDomain::WordLevel,
-                    kind: EngineKind::Ic3,
-                    min_effort: Effort::High,
-                    ..Default::default()
-                },
-            ),
-        ]
-    }
-
-    fn names(es: &[Arc<dyn Engine>]) -> Vec<String> {
-        es.iter().map(|e| e.name().to_string()).collect()
-    }
-
-    #[test]
-    fn routes_liveness_arrays_effort_state_caps_and_shedding_declaratively() {
-        let f_all = fleet();
-        let has = |list: &[String], name: &str| list.iter().any(|n| n == name);
-
-        // 1. Liveness at Standard keeps all liveness-capable engines (drops wbmc/wkind/bdd/heavy).
-        let live_f = Features {
-            justice: 1,
-            states: 2,
-            state_bits: 4,
-            ..Default::default()
-        };
-        let live_std = names(&select_for_features(
-            &f_all,
-            &live_f,
-            false,
-            Effort::Standard,
-        ));
-        assert!(has(&live_std, "klive"));
-        assert!(has(&live_std, "ic3-mt"));
-        assert!(!has(&live_std, "wbmc"));
-        assert!(!has(&live_std, "bdd"));
-
-        // Liveness at Low keeps only Low-effort liveness engines.
-        let live_low = names(&select_for_features(&f_all, &live_f, false, Effort::Low));
-        assert_eq!(live_low, vec!["bmc-1", "kind", "ic3-single", "klive"]);
-
-        // 2. Arrays route exclusively to array-capable engines.
-        let arr_f = Features {
-            has_arrays: true,
-            array_states: 1,
-            states: 1,
-            ..Default::default()
-        };
-        assert_eq!(
-            names(&select_for_features(
-                &f_all,
-                &arr_f,
-                false,
-                Effort::Standard
-            )),
-            vec!["wbmc", "wkind"]
-        );
-        assert_eq!(
-            names(&select_for_features(&f_all, &arr_f, false, Effort::Low)),
-            vec!["wbmc"]
-        );
-
-        // 3. Effort::Low safety sweep drops heavy / Standard+ engines, keeps Low safety ones.
-        let seq_big = Features {
-            states: 10,
-            state_bits: 300,
-            ..Default::default()
-        };
-        assert_eq!(
-            names(&select_for_features(&f_all, &seq_big, false, Effort::Low)),
-            vec!["bmc-1", "kind", "ic3-single", "wbmc"]
-        );
-
-        // 4. max_state_bits drops bdd when state_bits > 200, keeps bdd when state_bits <= 200.
-        let std_big = names(&select_for_features(
-            &f_all,
-            &seq_big,
-            false,
-            Effort::Standard,
-        ));
-        assert!(!has(&std_big, "bdd"));
-        assert!(!has(&std_big, "heavy-signoff"));
-        assert!(has(&std_big, "bmc-65"));
-        assert!(has(&std_big, "ic3-mt"));
-        assert!(!has(&std_big, "ic3-single"));
-
-        let seq_med = Features {
-            states: 4,
-            state_bits: 64,
-            ..Default::default()
-        };
-        let high_med = names(&select_for_features(&f_all, &seq_med, false, Effort::High));
-        assert!(has(&high_med, "bdd"));
-        assert!(has(&high_med, "heavy-signoff"));
-
-        // 5. Tiny state or arith-heavy sheds deep_step BMC and redundant single-worker IC3.
-        let tiny_f = Features {
-            states: 2,
-            state_bits: 8,
-            ..Default::default()
-        };
-        let std_tiny = names(&select_for_features(
-            &f_all,
-            &tiny_f,
-            false,
-            Effort::Standard,
-        ));
-        assert!(!has(&std_tiny, "bmc-65"));
-        assert!(!has(&std_tiny, "ic3-single"));
-        assert!(has(&std_tiny, "ic3-mt"));
-        assert!(has(&std_tiny, "bdd"));
-
-        // 6. Purely combinational keeps lightweight BMC + k-induction, skips IC3/BDD/deep-step.
-        let comb_f = Features {
-            states: 0,
-            state_bits: 0,
-            ..Default::default()
-        };
-        assert_eq!(
-            names(&select_for_features(
-                &f_all,
-                &comb_f,
-                false,
-                Effort::Standard
-            )),
-            vec!["bmc-1", "kind", "wbmc", "wkind"]
-        );
-
-        // 7. Explicit filter keeps every non-liveness-only engine regardless of caps/effort.
-        let exp = names(&select_for_features(&f_all, &seq_big, true, Effort::Low));
-        assert!(has(&exp, "bdd"));
-        assert!(has(&exp, "heavy-signoff"));
-        assert!(!has(&exp, "klive"));
-    }
-
-    #[test]
-    fn aiger_header_routes_safety_size_and_liveness() {
-        let f_all = fleet();
-        let has = |list: &[String], name: &str| list.iter().any(|n| n == name);
-
-        // Large AIGER 1.9 safety model (500 latches > BDD cap 200).
-        let big_aig = b"aig 1200 100 500 0 600 1 2\n";
-        let feat = aiger_features(big_aig).unwrap();
-        assert_eq!(feat.states, 500);
-        assert_eq!(feat.state_bits, 500);
-        assert_eq!(feat.bad, 1);
-        assert_eq!(feat.constraints, 2);
-        assert_eq!(feat.justice, 0);
-        let sel_big = names(&select_for_aiger_bytes(
-            &f_all,
-            big_aig,
-            false,
-            Effort::Standard,
-        ));
-        assert!(!has(&sel_big, "bdd"));
-        assert!(!has(&sel_big, "klive"));
-        assert!(has(&sel_big, "ic3-mt"));
-        assert!(!has(&sel_big, "ic3-single"));
-
-        // Small AIGER 1.0 safety model (40 latches <= 200): keeps BDD.
-        let small_aig = b"aag 90 10 40 1 40\n";
-        let sel_small = names(&select_for_aiger_bytes(
-            &f_all,
-            small_aig,
-            false,
-            Effort::Standard,
-        ));
-        assert!(has(&sel_small, "bdd"));
-        assert!(has(&sel_small, "ic3-mt"));
-
-        // AIGER 1.9 liveness model (justice = 1): routes to liveness-capable engines.
-        let live_aig = b"aig 50 5 12 0 33 0 0 1 1\n";
-        let sel_live = names(&select_for_aiger_bytes(
-            &f_all,
-            live_aig,
-            false,
-            Effort::Standard,
-        ));
-        assert!(has(&sel_live, "klive"));
-        assert!(!has(&sel_live, "bdd"));
-    }
-}
+#[path = "selector_tests.rs"]
+mod tests;

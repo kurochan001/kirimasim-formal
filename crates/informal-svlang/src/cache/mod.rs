@@ -244,6 +244,10 @@ pub struct LowerKey {
     pub black_box_instances: Vec<String>,
     /// Maximum word count for blasting memories into per-word registers.
     pub blast_memories_up_to: Option<usize>,
+    /// Maximum total bit budget (`depth * width`) for blasting memories into registers.
+    pub blast_memories_max_bits: Option<usize>,
+    /// Canonical sorted list of memory names/patterns excluded from register blasting.
+    pub blast_memories_exclude: Vec<String>,
     /// Whether immediate assertions inside `initial` blocks are omitted.
     pub skip_initial_checks: bool,
     /// Whether 4-state `$isunknown` checks lower as constant false (`0`).
@@ -252,6 +256,8 @@ pub struct LowerKey {
     pub bbox_mul_width: Option<u32>,
     /// Optional array word-count threshold above which arrays are abstracted.
     pub bbox_array_words: Option<usize>,
+    /// Optional array total-bit threshold above which arrays are abstracted.
+    pub bbox_array_bits: Option<usize>,
 }
 
 /// Cached compilation, elaboration, diagnostics, file digests, and Tier-2
@@ -380,6 +386,8 @@ impl CompiledDesign {
         let config = LowerConfig {
             top: key.top.clone(),
             blast_memories_up_to: key.blast_memories_up_to,
+            blast_memories_max_bits: key.blast_memories_max_bits,
+            blast_memories_exclude: key.blast_memories_exclude.clone(),
             cut_points: key.cut_points.clone(),
             black_box_modules: key.black_box_modules.clone(),
             black_box_instances: key.black_box_instances.clone(),
@@ -387,6 +395,7 @@ impl CompiledDesign {
             isunknown_is_false: key.isunknown_is_false,
             bbox_mul_width: key.bbox_mul_width,
             bbox_array_words: key.bbox_array_words,
+            bbox_array_bits: key.bbox_array_bits,
             ..LowerConfig::default()
         };
         let outcome = Arc::new(svlang::netlist::lower_design(

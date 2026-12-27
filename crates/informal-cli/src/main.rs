@@ -154,6 +154,7 @@ fn main() -> anyhow::Result<()> {
             junit,
             fail_on_cex,
             certificate,
+            jobs,
         } => shell_mcp::run_shell(shell_mcp::ShellOpts {
             script,
             flavor,
@@ -166,6 +167,7 @@ fn main() -> anyhow::Result<()> {
             junit,
             fail_on_cex,
             certificate,
+            jobs,
             isolate,
         })?,
         Cmd::Mcp {

@@ -25,13 +25,14 @@ impl Session {
             return None;
         }
         let out = self.workdir.join(format!("prop_{i}.precondition.btor2"));
+        let _ = std::fs::remove_file(trace_model(&out));
         let (model, section) = informal_svlang::split_trace(btor);
-        let isolated = only_target(model, &keep);
-        let mut w = std::fs::write(&out, &isolated);
-        if w.is_ok() && !section.is_empty() {
-            w = std::fs::write(trace_model(&out), only_target(btor, &keep));
-        }
-        if w.is_err() {
+        let isolated = informal_ir::parse(model)
+            .ok()
+            .and_then(|m| informal_ir::isolate_target_and_prune(&m, &keep, &[]))
+            .map(|m| informal_ir::print(&m))
+            .unwrap_or_else(|| only_target(model, &keep));
+        if std::fs::write(&out, &isolated).is_err() {
             return Some(Vacuity::NotChecked);
         }
         let req = CheckRequest {
@@ -77,6 +78,10 @@ impl Session {
         Some(match verdict {
             Verdict::Safe => Vacuity::Vacuous,
             Verdict::Unsafe { depth } => {
+                // Lazily materialize full-design trace model only on hit.
+                if !section.is_empty() {
+                    let _ = std::fs::write(trace_model(&out), only_target(btor, &keep));
+                }
                 // The replay is the only check a hit gets, as for a cover.
                 let witness = o.winner.as_ref().and_then(|w| w.witness.as_deref());
                 match self.write_trace(&name, &out, witness, depth) {
@@ -104,13 +109,14 @@ impl Session {
             return None;
         }
         let out = self.workdir.join(format!("prop_{i}.witness.btor2"));
+        let _ = std::fs::remove_file(trace_model(&out));
         let (model, section) = informal_svlang::split_trace(btor);
-        let isolated = only_target(model, &keep);
-        let mut w = std::fs::write(&out, &isolated);
-        if w.is_ok() && !section.is_empty() {
-            w = std::fs::write(trace_model(&out), only_target(btor, &keep));
-        }
-        w.ok()?;
+        let isolated = informal_ir::parse(model)
+            .ok()
+            .and_then(|m| informal_ir::isolate_target_and_prune(&m, &keep, &[]))
+            .map(|m| informal_ir::print(&m))
+            .unwrap_or_else(|| only_target(model, &keep));
+        std::fs::write(&out, &isolated).ok()?;
         let req = CheckRequest {
             model: out.clone(),
             format: ModelFormat::Btor2,
@@ -137,6 +143,9 @@ impl Session {
         let verdict = portfolio::verdict(&o);
         match verdict {
             Verdict::Unsafe { depth } => {
+                if !section.is_empty() {
+                    let _ = std::fs::write(trace_model(&out), only_target(btor, &keep));
+                }
                 let witness = o.winner.as_ref().and_then(|w| w.witness.as_deref());
                 match self.write_trace(&name, &out, witness, depth) {
                     Ok((path, _)) => {

@@ -9,6 +9,7 @@
 #![warn(missing_docs)]
 
 pub mod btor2;
+pub mod coi;
 pub mod features;
 pub mod svmeta;
 pub mod svmeta_extract;
@@ -17,6 +18,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub use btor2::{parse, print, ParseError};
+pub use coi::{isolate_target_and_prune, prune_coi, prune_coi_with_comb_outputs};
 pub use features::Features;
 pub use svmeta::{
     PartitionMeta, PhaseHint, PhaseKind, RelPredKind, RelationalPred, SignalMeta, SignalRole,

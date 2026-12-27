@@ -41,6 +41,10 @@ impl Session {
             design: Design::default(),
             elaborated: false,
             clocks: Vec::new(),
+            clock_periods: std::collections::BTreeMap::new(),
+            async_clock_groups: Vec::new(),
+            async_progress: true,
+            blast_max_bits: Some(informal_svlang::BLAST_MAX_BITS),
             reset: None,
             non_resettable_regs: informal_svlang::NonResettableRegs::X,
             props: Vec::new(),
@@ -50,6 +54,7 @@ impl Session {
             total_time_limit: None,
             effort: Effort::Standard,
             orchestration: Orchestration::Auto,
+            prove_parallel: 0,
             max_trace_length: None,
             engine_filter: Vec::new(),
             workdir,
@@ -109,10 +114,11 @@ impl Session {
         let snapshot_slot = self.snapshot_slot.clone();
         let certificates = self.certificates.take();
         let (depth, pre, wit) = (self.environment_depth, self.preconditions, self.witnesses);
-        let (pc, pc_dir, pc_mode) = (
+        let (pc, pc_dir, pc_mode, pp) = (
             self.prove_cache,
             self.prove_cache_dir.take(),
             self.prove_cache_mode,
+            self.prove_parallel,
         );
         *self = Session::new(engines, workdir);
         self.certificates = certificates;
@@ -122,6 +128,7 @@ impl Session {
         self.prove_cache = pc;
         self.prove_cache_dir = pc_dir;
         self.prove_cache_mode = pc_mode;
+        self.prove_parallel = pp;
         self.dry_run = dry_run;
         self.stop = stop;
         self.sink = sink;
@@ -379,6 +386,17 @@ impl Session {
         for [name, kind, status, engine, detail] in self.report_rows_of(task) {
             s += &format!("{name:<28} {kind:<7} {status:<13} {engine:<10} {detail}\n");
         }
+        for t in self
+            .tasks
+            .iter()
+            .filter(|t| task.is_none_or(|want| t.name == want))
+        {
+            if let Some(err) = &t.task_error {
+                if err.contains('\n') {
+                    s += &format!("\ntask error ({}):\n{err}\n", t.name);
+                }
+            }
+        }
         s
     }
 
@@ -402,6 +420,21 @@ impl Session {
             s.push('\n');
         }
         s
+    }
+}
+
+/// Produce a concise single-line provenance-bearing summary of a task-level
+/// lowering error so property rows never duplicate multi-line walls of text.
+pub(super) fn concise_lowering_error(err: &str) -> String {
+    let mut lines = err.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(first) = lines.next() else {
+        return err.trim().to_string();
+    };
+    let extra = lines.count();
+    if extra == 0 {
+        first.to_string()
+    } else {
+        format!("{first} (+{extra} more; see task error)")
     }
 }
 
@@ -578,9 +611,72 @@ pub fn parse_duration(s: &str) -> Result<Duration, String> {
     Duration::try_from_secs_f64(secs).map_err(|_| format!("bad time `{s}`"))
 }
 
+/// True iff `expr` begins with `@(...)`, optionally preceded by `disable iff (...)`.
+pub(super) fn has_leading_clock(expr: &str) -> bool {
+    let is_id = |s: &str| {
+        s.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let s = expr.trim_start();
+    if s.starts_with('@') {
+        return true;
+    }
+    let Some(r) = s.strip_prefix("disable").filter(|r| !is_id(r)) else {
+        return false;
+    };
+    let Some(r) = r.trim_start().strip_prefix("iff").filter(|r| !is_id(r)) else {
+        return false;
+    };
+    let r = r.trim_start();
+    if !r.starts_with('(') {
+        return false;
+    }
+    let mut depth = 0usize;
+    for (idx, ch) in r.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 1 => return r[idx + 1..].trim_start().starts_with('@'),
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inject_rtl_assert_assumptions_emits_all_multi_bad_and_rejects_justice() {
+        assert!(has_leading_clock("@(posedge clk) a"));
+        assert!(has_leading_clock("disable iff (!rst_n) @(posedge clk) a"));
+        assert!(!has_leading_clock(
+            "disable iff (rst) req |-> @(posedge clk_b) s_eventually gnt"
+        ));
+        assert!(!has_leading_clock("s_eventually gnt"));
+        let btor = "1 sort bitvec 1\n2 input 1 top.x\n3 input 1 top.y\n\
+            4 bad 2 top.a_multi\n5 bad 3 top.a_multi\n6 justice 1 2 top.a_live\n\
+            ; informal-trace-outputs\n7 output 2 top.out_x\n";
+        let out = elaborate::inject_rtl_assert_assumptions(
+            btor,
+            &[("top.a_multi".into(), "m_multi".into())],
+        )
+        .unwrap();
+        assert!(out.contains("7 constraint -2 m_multi\n"), "{out}");
+        assert!(out.contains("8 constraint -3 m_multi\n"), "{out}");
+        assert!(out.contains("9 output 2 top.out_x\n"), "{out}");
+        let err = elaborate::inject_rtl_assert_assumptions(
+            btor,
+            &[("top.a_live".into(), "m_live".into())],
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("liveness") && err.contains("top.a_live"),
+            "{err}"
+        );
+    }
 
     #[test]
     fn globs_and_durations() {

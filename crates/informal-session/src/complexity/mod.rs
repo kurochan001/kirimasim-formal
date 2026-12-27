@@ -23,24 +23,28 @@ use std::collections::{HashMap, HashSet};
 pub struct CounterAbstraction {
     /// Signal path relative to `top` (e.g. `cnt` or `u_tmr.cnt`).
     pub signal: String,
-    /// Optional threshold `K`: when set, the counter may jump forward to `K - 1`
-    /// whenever `cnt < K - 1`; when `None`, the counter may jump to any width-valid value.
+    /// Optional threshold `K`: when set, the counter may jump toward `K - 1`
+    /// (or `K + 1` for down-counters when `init_value > K`); when `None`, the
+    /// counter may jump to any width-valid value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threshold: Option<u64>,
+    /// Optional starting/reset value `V`: scopes the sound jump range to
+    /// states starting from `V` (never narrows `Op::Init`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub init_value: Option<u64>,
 }
 
 /// Sound reduced-address / tracked-address SRAM memory abstraction (`abstract -memory`).
 ///
 /// Replaces an unpacked `Sort::Array(BitVec(AW), BitVec(DW))` memory state with
 /// `tracked_slots` frozen symbolic address registers and corresponding data word
-/// registers. Writes matching a tracked address update its slot; reads matching
-/// a tracked address return the exact tracked word, and misses return an
-/// unconstrained primary input (sound over-approximation of all `2^AW` words).
+/// registers (`tracked_slots == 0` replaces every memory read with a fresh
+/// unconstrained primary input so the array state and writes drop out of COI).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MemoryAbstraction {
     /// Array signal path relative to `top` (e.g. `mem` or `u_sram.mem`).
     pub signal: String,
-    /// Number of simultaneously tracked symbolic address slots (`>= 1`).
+    /// Number of simultaneously tracked symbolic address slots (`0` = pure free-read).
     pub tracked_slots: usize,
 }
 

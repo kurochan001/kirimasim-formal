@@ -1,21 +1,26 @@
 //! Cross-engine cooperative proof sharing hub (`Phase 2 — LemmaHub`).
 //!
-//! Enables concurrent engines inside a portfolio run and sequential properties
-//! sharing a design cone to exchange inductive lemmas in a canonical,
-//! model-independent latch-index representation.
+//! Enables concurrent engines inside a portfolio run and sibling properties
+//! sharing a design cone to exchange inductive lemmas using canonical
+//! symbol-keyed latch identities ([`LatchKey`]) that survive per-property
+//! cone-of-influence (COI) pruning and latch renumbering.
 //!
 //! # Soundness contract
 //!
 //! Every entry is tagged with its `design_hash`, `property_hash`, and
-//! [`LemmaScope`]. Importing engines **never** trust clauses blindly: standing
-//! batches are re-validated via Houdini on the receiver's prepared model, frame
-//! lemmas are re-checked for relative inductiveness, and every final `Safe`
-//! verdict still passes independent certification on the un-preprocessed model.
+//! [`LemmaScope`]. Clauses using positional [`LatchKey::Index`] fallback remain
+//! strictly scoped to an exact `design_hash` match; clauses using only named
+//! [`LatchKey::Symbol`] latches can transfer across differently-pruned COIs
+//! within the same hub, where importing engines **never** trust clauses
+//! blindly: standing batches are re-validated via Houdini on the receiver's
+//! prepared model, frame lemmas are re-checked for relative inductiveness, and
+//! every final `Safe` verdict still passes independent certification on the
+//! un-preprocessed model.
 
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 /// Default maximum standing clauses retained per hub.
 pub const DEFAULT_MAX_STANDING: usize = 16_384;
@@ -24,25 +29,53 @@ pub const DEFAULT_MAX_FRAME: usize = 16_384;
 /// Maximum literal width accepted into the hub (avoids flooding with wide cubes).
 pub const MAX_SHARED_CLAUSE_LEN: usize = 24;
 
-/// A clause over the loaded model's original latch indices: `(latch_idx, negated)`.
+/// Canonical identity of one bit-level latch in a shared lemma.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LatchKey {
+    /// Named latch bit resolved from Btor2/AIGER symbols: `(symbol_name, bit_offset)`.
+    /// Stable across per-property COI pruning and latch-index renumbering.
+    Symbol(Arc<str>, u32),
+    /// Positional fallback for unnamed latches (`orig_latch_idx`), strictly
+    /// scoped by `design_hash`.
+    Index(u32),
+}
+
+impl LatchKey {
+    /// Construct a named latch key `(symbol_name, bit_offset)`.
+    pub fn symbol(name: impl Into<Arc<str>>, bit: u32) -> Self {
+        Self::Symbol(name.into(), bit)
+    }
+
+    /// Construct a positional fallback latch key.
+    pub const fn index(idx: u32) -> Self {
+        Self::Index(idx)
+    }
+
+    /// True when this key carries a canonical symbol identity rather than a raw index.
+    pub const fn is_symbol(&self) -> bool {
+        matches!(self, Self::Symbol(_, _))
+    }
+}
+
+/// A clause over canonical latch identities: `(latch_key, negated)`.
 ///
-/// Represents the disjunction `∨ (if negated { !L_i } else { L_i })`, kept
-/// sorted and deduplicated in canonical form.
-pub type CanonicalClause = Vec<(u32, bool)>;
+/// Represents the disjunction `∨ (if negated { !L } else { L })`, kept sorted
+/// and deduplicated in canonical form.
+pub type CanonicalClause = Vec<(LatchKey, bool)>;
 
 /// Validity scope of a shared lemma.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LemmaScope {
     /// Holds in every reachable state of the original unfolded model.
     /// Safe to validate on any engine (unfolded or folded) and across sibling
-    /// properties sharing `design_hash`.
+    /// properties sharing canonical symbols or `design_hash`.
     Standing,
     /// Holds in every reachable state of the clock-folded model with matching
     /// `(clock, phase)`. Safe to validate on folded engines with the same
-    /// `(clock, phase)` across sibling properties sharing `design_hash`.
+    /// `(clock, phase)` across sibling properties.
     FoldedStanding {
-        /// Latch index of the folded free-running clock in the loaded model.
-        clock: usize,
+        /// Canonical identity of the folded free-running clock latch.
+        clock: LatchKey,
         /// Clock value on the kept even phase.
         phase: bool,
     },
@@ -52,20 +85,20 @@ pub enum LemmaScope {
         /// IC3/PDR frame level at which the clause holds.
         level: u32,
         /// Optional `(clock, phase)` pair when proved on a clock-folded model.
-        folded: Option<(usize, bool)>,
+        folded: Option<(LatchKey, bool)>,
     },
 }
 
 /// One lemma entry stored in a [`LemmaHub`].
 #[derive(Debug, Clone)]
 pub struct SharedLemma {
-    /// Fingerprint of the shared sequential design (independent of bad output).
+    /// Fingerprint of the sequential design cone (independent of bad output).
     pub design_hash: u64,
     /// Fingerprint of the specific safety property.
     pub property_hash: u64,
     /// Validity scope (standing, folded-standing, or bounded frame).
     pub scope: LemmaScope,
-    /// Canonical sorted, deduplicated clause over loaded-model latch indices.
+    /// Canonical sorted, deduplicated clause over [`LatchKey`]s.
     pub clause: CanonicalClause,
     /// Name of the publishing engine for diagnostics.
     pub source: String,
@@ -93,7 +126,7 @@ pub struct HubStats {
 }
 
 type StandingKey = (u64, LemmaScope, CanonicalClause);
-type FrameKey = (u64, u64, Option<(usize, bool)>, CanonicalClause);
+type FrameKey = (u64, u64, Option<(LatchKey, bool)>, CanonicalClause);
 
 #[derive(Default)]
 struct HubInner {
@@ -134,6 +167,15 @@ impl Default for LemmaHub {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn is_symbolic_standing(lemma: &SharedLemma) -> bool {
+    lemma.clause.iter().all(|(k, _)| k.is_symbol())
+        && match &lemma.scope {
+            LemmaScope::Standing => true,
+            LemmaScope::FoldedStanding { clock, .. } => clock.is_symbol(),
+            LemmaScope::Frame { .. } => false,
+        }
 }
 
 impl LemmaHub {
@@ -231,13 +273,18 @@ impl LemmaHub {
         let mut capped = 0u64;
 
         for lemma in norm {
-            match lemma.scope {
+            match &lemma.scope {
                 LemmaScope::Standing | LemmaScope::FoldedStanding { .. } => {
                     if inner.standing.len() >= self.max_standing {
                         capped += 1;
                         continue;
                     }
-                    let key = (lemma.design_hash, lemma.scope, lemma.clause.clone());
+                    let dedup_hash = if is_symbolic_standing(&lemma) {
+                        0
+                    } else {
+                        lemma.design_hash
+                    };
+                    let key = (dedup_hash, lemma.scope.clone(), lemma.clause.clone());
                     if !inner.standing_seen.insert(key) {
                         deduped += 1;
                         continue;
@@ -251,10 +298,11 @@ impl LemmaHub {
                         capped += 1;
                         continue;
                     }
+                    let level = *level;
                     let key = (
                         lemma.design_hash,
                         lemma.property_hash,
-                        folded,
+                        folded.clone(),
                         lemma.clause.clone(),
                     );
                     if inner
@@ -299,12 +347,17 @@ impl LemmaHub {
     /// `FoldedStanding` matching `folded`) published since `*cursor`, skipping
     /// entries from `exclude_publisher`.
     ///
+    /// Entries referencing unnamed positional latches (`LatchKey::Index`) match
+    /// only when `entry.design_hash == design_hash`; entries using solely
+    /// canonical symbols (`LatchKey::Symbol`) transfer across differently-pruned
+    /// sibling COIs and are always re-verified via Houdini by the receiver.
+    ///
     /// Lock-free when no new standing entries exist.
     pub fn poll_standing(
         &self,
         cursor: &mut usize,
         design_hash: u64,
-        folded: Option<(usize, bool)>,
+        folded: Option<&(LatchKey, bool)>,
         exclude_publisher: u64,
     ) -> Vec<SharedLemma> {
         let cur_seq = self.standing_seq.load(Ordering::Acquire);
@@ -315,10 +368,13 @@ impl LemmaHub {
         let slice = &inner.standing[*cursor..];
         let mut out = Vec::new();
         for entry in slice {
-            if entry.design_hash != design_hash || entry.publisher_id == exclude_publisher {
+            if entry.publisher_id == exclude_publisher {
                 continue;
             }
-            let compat = match (entry.scope, folded) {
+            if entry.design_hash != design_hash && !is_symbolic_standing(entry) {
+                continue;
+            }
+            let compat = match (&entry.scope, folded) {
                 (LemmaScope::Standing, _) => true,
                 (LemmaScope::FoldedStanding { clock, phase }, Some((c, p))) => {
                     clock == c && phase == p
@@ -343,7 +399,7 @@ impl LemmaHub {
         cursor: &mut usize,
         design_hash: u64,
         property_hash: u64,
-        folded: Option<(usize, bool)>,
+        folded: Option<&(LatchKey, bool)>,
         exclude_publisher: u64,
     ) -> Vec<(CanonicalClause, u32)> {
         let cur_seq = self.frame_seq.load(Ordering::Acquire);
@@ -363,10 +419,10 @@ impl LemmaHub {
             if let LemmaScope::Frame {
                 level,
                 folded: f_scope,
-            } = entry.scope
+            } = &entry.scope
             {
-                if f_scope == folded {
-                    out.push((entry.clause.clone(), level));
+                if f_scope.as_ref() == folded {
+                    out.push((entry.clause.clone(), *level));
                 }
             }
         }
@@ -412,7 +468,7 @@ fn canonicalize(clause: &mut CanonicalClause) -> bool {
     clause.dedup();
     for w in clause.windows(2) {
         if w[0].0 == w[1].0 {
-            // Contains both `(idx, false)` and `(idx, true)` -> tautology.
+            // Contains both `(key, false)` and `(key, true)` -> tautology.
             return false;
         }
     }
@@ -447,44 +503,54 @@ mod tests {
         let p2 = hub.next_publisher_id();
         let p3 = hub.next_publisher_id();
 
+        let idx = LatchKey::index;
+        let sym = |s: &str, b: u32| LatchKey::symbol(s, b);
+
         // Publish standing, folded-standing, tautology, duplicate, and frame lemmas.
         let added = hub.publish_batch(vec![
             mk(
                 100,
                 1,
                 LemmaScope::Standing,
-                vec![(2, true), (0, false)],
+                vec![(idx(2), true), (idx(0), false)],
                 p1,
             ),
             mk(
                 100,
                 2,
                 LemmaScope::Standing,
-                vec![(0, false), (2, true)],
+                vec![(idx(0), false), (idx(2), true)],
                 p2,
             ), // dup
             mk(
                 100,
                 1,
                 LemmaScope::Standing,
-                vec![(1, false), (1, true)],
+                vec![(idx(1), false), (idx(1), true)],
                 p1,
             ), // tautology
             mk(
                 100,
                 1,
                 LemmaScope::FoldedStanding {
-                    clock: 3,
+                    clock: idx(3),
                     phase: false,
                 },
-                vec![(4, true)],
+                vec![(idx(4), true)],
                 p1,
             ),
             mk(
-                200, // different design!
+                200, // different design with unnamed Index latch!
                 1,
                 LemmaScope::Standing,
-                vec![(0, true)],
+                vec![(idx(0), true)],
+                p1,
+            ),
+            mk(
+                200, // different COI design_hash with canonical Symbol latch!
+                1,
+                LemmaScope::Standing,
+                vec![(sym("cnt", 0), true)],
                 p1,
             ),
             mk(
@@ -494,7 +560,7 @@ mod tests {
                     level: 2,
                     folded: None,
                 },
-                vec![(5, false)],
+                vec![(idx(5), false)],
                 p1,
             ),
             mk(
@@ -504,38 +570,42 @@ mod tests {
                     level: 4,
                     folded: None,
                 },
-                vec![(5, false)],
+                vec![(idx(5), false)],
                 p1,
             ),
         ]);
-        assert_eq!(added, 5);
+        assert_eq!(added, 6);
         assert_eq!(hub.stats().deduplicated, 1);
 
-        // Unfolded reader on design 100 sees ONLY Standing (never FoldedStanding or design 200).
+        // Unfolded reader on design 100 sees design-100 Index Standing + cross-COI Symbol Standing
+        // (never FoldedStanding and never design-200 unnamed Index!).
         let mut c_unfolded = 0;
         let got = hub.poll_standing(&mut c_unfolded, 100, None, p3);
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].clause, vec![(0, false), (2, true)]);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].clause, vec![(idx(0), false), (idx(2), true)]);
+        assert_eq!(got[1].clause, vec![(sym("cnt", 0), true)]);
         // Second poll with no new entries is empty.
         assert!(hub.poll_standing(&mut c_unfolded, 100, None, p3).is_empty());
 
-        // Folded reader with matching (3, false) sees BOTH Standing and FoldedStanding.
+        // Folded reader with matching (idx(3), false) sees Standing + Symbol + FoldedStanding.
         let mut c_folded = 0;
-        let got_f = hub.poll_standing(&mut c_folded, 100, Some((3, false)), p3);
-        assert_eq!(got_f.len(), 2);
+        let folded_key = (idx(3), false);
+        let got_f = hub.poll_standing(&mut c_folded, 100, Some(&folded_key), p3);
+        assert_eq!(got_f.len(), 3);
 
-        // Folded reader with mismatched clock (3, true) sees ONLY Standing.
+        // Folded reader with mismatched clock (idx(3), true) sees ONLY Standing + Symbol.
         let mut c_mismatch = 0;
-        let got_m = hub.poll_standing(&mut c_mismatch, 100, Some((3, true)), p3);
-        assert_eq!(got_m.len(), 1);
+        let mismatch_key = (idx(3), true);
+        let got_m = hub.poll_standing(&mut c_mismatch, 100, Some(&mismatch_key), p3);
+        assert_eq!(got_m.len(), 2);
 
         // Publisher p1 skips its own standing entries.
         let mut c_self = 0;
         assert!(hub
-            .poll_standing(&mut c_self, 100, Some((3, false)), p1)
+            .poll_standing(&mut c_self, 100, Some(&folded_key), p1)
             .is_empty());
 
-        // Frame polling is scoped to property_hash == 1 (property 2 sees nothing).
+        // Frame polling is scoped strictly to (design_hash=100, property_hash=1).
         let mut cf1 = 0;
         assert_eq!(hub.poll_frames(&mut cf1, 100, 1, None, p3).len(), 2);
         let mut cf2 = 0;
@@ -546,10 +616,11 @@ mod tests {
     fn capacity_cap_enforced() {
         let hub = LemmaHub::with_capacity(2, 1);
         let p = hub.next_publisher_id();
+        let idx = LatchKey::index;
         let added = hub.publish_batch(vec![
-            mk(1, 1, LemmaScope::Standing, vec![(0, false)], p),
-            mk(1, 1, LemmaScope::Standing, vec![(1, false)], p),
-            mk(1, 1, LemmaScope::Standing, vec![(2, false)], p),
+            mk(1, 1, LemmaScope::Standing, vec![(idx(0), false)], p),
+            mk(1, 1, LemmaScope::Standing, vec![(idx(1), false)], p),
+            mk(1, 1, LemmaScope::Standing, vec![(idx(2), false)], p),
             mk(
                 1,
                 1,
@@ -557,7 +628,7 @@ mod tests {
                     level: 2,
                     folded: None,
                 },
-                vec![(3, false)],
+                vec![(idx(3), false)],
                 p,
             ),
             mk(
@@ -567,7 +638,7 @@ mod tests {
                     level: 2,
                     folded: None,
                 },
-                vec![(4, false)],
+                vec![(idx(4), false)],
                 p,
             ),
         ]);
@@ -589,7 +660,7 @@ mod tests {
                             1,
                             1,
                             LemmaScope::Standing,
-                            vec![(t * 1000 + i, false)],
+                            vec![(LatchKey::index(t * 1000 + i), false)],
                             pid,
                         ));
                         let now_s = h.standing_seq();

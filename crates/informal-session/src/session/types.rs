@@ -279,6 +279,10 @@ pub struct Task {
     /// interface (decision D17).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ai_stopats: Vec<String>,
+    /// Most recent task-level lowering failure, stored once rather than
+    /// duplicated across every property row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_error: Option<String>,
 }
 
 impl Task {
@@ -288,6 +292,7 @@ impl Task {
             name: name.to_string(),
             stopats: Vec::new(),
             ai_stopats: Vec::new(),
+            task_error: None,
         }
     }
 }
@@ -423,6 +428,9 @@ pub struct Design {
     /// Complexity auto-boxing word-count threshold for memories (`elaborate -bbox_a`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bbox_a: Option<usize>,
+    /// Complexity auto-boxing total-bit threshold for memories (`elaborate -bbox_a_bits`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox_a_bits: Option<usize>,
     /// `set_lowering skip_initial_checks on`: time-zero checks of signals in
     /// `initial` blocks are left out of the model, not reported as
     /// unsupported.
@@ -444,6 +452,18 @@ pub struct Design {
     pub hierarchy: Vec<informal_svlang::Scope>,
 }
 
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+fn is_default_blast_max_bits(v: &Option<usize>) -> bool {
+    *v == Some(informal_svlang::BLAST_MAX_BITS)
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 /// Live formal verification session holding design state, properties, tasks,
 /// engine configuration, and integrated formal app state.
 #[derive(Serialize)]
@@ -454,6 +474,21 @@ pub struct Session {
     pub elaborated: bool,
     /// Declared clocks governing synchronous lowering.
     pub clocks: Vec<Clock>,
+    /// Declared clock periods in nanoseconds (`create_clock -period`) used to
+    /// normalize relative integer clock factors across multiple clocks.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub clock_periods: std::collections::BTreeMap<String, f64>,
+    /// Asynchronous clock groups (`clock -async` / SDC `set_clock_groups -asynchronous`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub async_clock_groups: Vec<Vec<String>>,
+    /// Emit global tick-progress assumption for `FreeAsync` clock groups
+    /// (`set_lowering async_progress on|off`, default `on`).
+    #[serde(skip_serializing_if = "is_true")]
+    pub async_progress: bool,
+    /// Maximum total memory bits (`depth * width`) eligible for register blasting
+    /// (`set_lowering blast_max_bits <N|off>`, default `8192`).
+    #[serde(skip_serializing_if = "is_default_blast_max_bits")]
+    pub blast_max_bits: Option<usize>,
     /// Active-high "in reset" condition, held for the first cycle only.
     pub reset: Option<String>,
     /// Initial value policy for non-resettable / uninitialized registers
@@ -478,6 +513,10 @@ pub struct Session {
     pub effort: Effort,
     /// Two-pass sweep/converge orchestration mode (`set_prove_orchestration`).
     pub orchestration: Orchestration,
+    /// Maximum concurrent properties proved in parallel within a task
+    /// (`0` = auto bounded by host cores, `1` = sequential, `N > 1` = up to N).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub prove_parallel: usize,
     /// Persistent BMC trace unrolling bound (`set_max_trace_length`, VCF `set_fml_var fml_max_depth`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_trace_length: Option<u32>,

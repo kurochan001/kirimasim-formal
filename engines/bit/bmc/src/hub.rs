@@ -11,7 +11,7 @@
 use crate::prep::{solver, Prepared};
 use crate::{certify, ic3, invariant};
 use informal_aig::{is_neg, neg, var, Aig, Lit, Node, FALSE, TRUE};
-use informal_engine::{CanonicalClause, LemmaHub, LemmaScope, RunContext, SharedLemma};
+use informal_engine::{CanonicalClause, LatchKey, LemmaHub, LemmaScope, RunContext, SharedLemma};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,17 +21,17 @@ const MAX_FRAME_CUBE_LEN: usize = 16;
 /// Minimum frame level required before publishing a bounded frame lemma.
 const MIN_FRAME_LEVEL: u32 = 2;
 
-/// Bidirectional map between a [`Prepared`] AIG's latch literals and original
-/// loaded-model latch indices (`CanonicalClause`).
+/// Bidirectional map between a [`Prepared`] AIG's latch literals and canonical
+/// latch identities (`LatchKey`, used by [`CanonicalClause`]).
 #[derive(Debug, Clone)]
 pub struct LatchCodec {
     /// Valid latch variable indices in `Prepared`.
     p_latch_vars: HashSet<u32>,
-    /// Reverse map: prepared latch variable -> `(orig_latch_idx, orig_negated)`.
-    /// Meaning `orig_latch[orig_idx] == (var ^ orig_negated)` in `Prepared`.
-    rev: HashMap<u32, (u32, bool)>,
-    /// Forward map cloned from `Prepared::latch_map`.
-    latch_map: Vec<Option<Lit>>,
+    /// Reverse map: prepared latch variable -> `(LatchKey, orig_negated)`.
+    /// Meaning `orig_latch[key] == (var ^ orig_negated)` in `Prepared`.
+    rev: HashMap<u32, (LatchKey, bool)>,
+    /// Forward map: canonical `LatchKey` -> literal in `Prepared`.
+    fwd: HashMap<LatchKey, Lit>,
 }
 
 impl LatchCodec {
@@ -39,22 +39,28 @@ impl LatchCodec {
     pub fn from_prepared(p: &Prepared) -> Self {
         let p_latch_vars: HashSet<u32> = p.latches.iter().map(|l| var(l.lit)).collect();
         let mut rev = HashMap::with_capacity(p_latch_vars.len());
+        let mut fwd = HashMap::with_capacity(p.latch_map.len());
         for (orig_idx, slot) in p.latch_map.iter().enumerate() {
-            if let Some(m) = *slot {
-                if m != FALSE && m != TRUE && p_latch_vars.contains(&var(m)) {
-                    rev.entry(var(m)).or_insert((orig_idx as u32, is_neg(m)));
-                }
+            let Some(m) = *slot else { continue };
+            let key = p
+                .latch_keys
+                .get(orig_idx)
+                .cloned()
+                .unwrap_or_else(|| LatchKey::index(orig_idx as u32));
+            fwd.entry(key.clone()).or_insert(m);
+            if m != FALSE && m != TRUE && p_latch_vars.contains(&var(m)) {
+                rev.entry(var(m)).or_insert((key, is_neg(m)));
             }
         }
         Self {
             p_latch_vars,
             rev,
-            latch_map: p.latch_map.clone(),
+            fwd,
         }
     }
 
     /// Encode a blocked `cube` on `Prepared` (meaning invariant clause `∨ !l`)
-    /// into a canonical clause over original loaded-model latch indices.
+    /// into a canonical clause over canonical [`LatchKey`]s.
     ///
     /// Returns `None` if any literal is not a mapped original latch (e.g., a
     /// folded synthetic `ok` latch or an IC3-INN shadow latch), or if the
@@ -65,12 +71,12 @@ impl LatchCodec {
         }
         let mut clause = Vec::with_capacity(cube.len());
         for &l in cube {
-            let &(orig_idx, map_neg) = self.rev.get(&var(l))?;
-            // Positive prepared var equals `(orig_idx, map_neg)`.
-            // Literal `l` equals `(orig_idx, map_neg ^ is_neg(l))`.
+            let (key, map_neg) = self.rev.get(&var(l))?;
+            // Positive prepared var equals `(key, map_neg)`.
+            // Literal `l` equals `(key, map_neg ^ is_neg(l))`.
             // Clause literal `!l` inverts once more.
             let clause_neg = !(map_neg ^ is_neg(l));
-            clause.push((orig_idx, clause_neg));
+            clause.push((key.clone(), clause_neg));
         }
         clause.sort_unstable();
         clause.dedup();
@@ -80,17 +86,17 @@ impl LatchCodec {
         Some(clause)
     }
 
-    /// Decode a canonical clause over original latch indices back into a
-    /// blocked `ic3::Cube` on `Prepared`.
+    /// Decode a canonical clause over [`LatchKey`]s back into a blocked
+    /// `ic3::Cube` on `Prepared`.
     ///
-    /// Returns `None` if any referenced latch was dropped outside this cone,
+    /// Returns `None` if any referenced latch is absent from this property's COI,
     /// the clause is tautologically satisfied in `Prepared`, or the resulting
     /// cube would be empty (contradictory).
     pub fn decode_clause(&self, clause: &CanonicalClause) -> Option<ic3::Cube> {
         let mut cube = Vec::with_capacity(clause.len());
-        for &(i, negated) in clause {
-            let l = self.latch_map.get(i as usize).copied().flatten()?;
-            let l = if negated { neg(l) } else { l };
+        for (key, negated) in clause {
+            let l = self.fwd.get(key).copied()?;
+            let l = if *negated { neg(l) } else { l };
             if l == TRUE {
                 return None; // Clause already holds identically here.
             }
@@ -122,7 +128,7 @@ pub struct HubBridge {
     hub: Arc<LemmaHub>,
     design_hash: u64,
     property_hash: u64,
-    folded: Option<(usize, bool)>,
+    folded: Option<(LatchKey, bool)>,
     source: String,
     publisher_id: u64,
     codec: LatchCodec,
@@ -143,7 +149,7 @@ impl HubBridge {
             hub,
             design_hash: p.design_hash,
             property_hash: p.property_hash,
-            folded: p.folded.map(|f| (f.clock, f.phase)),
+            folded: p.folded.as_ref().map(|f| (f.clock_key.clone(), f.phase)),
             source: source.into(),
             publisher_id,
             codec: LatchCodec::from_prepared(p),
@@ -202,9 +208,12 @@ impl HubBridge {
 
     /// Standing scope matching this model's fold state.
     pub fn standing_scope(&self) -> LemmaScope {
-        match self.folded {
+        match &self.folded {
             None => LemmaScope::Standing,
-            Some((clock, phase)) => LemmaScope::FoldedStanding { clock, phase },
+            Some((clock, phase)) => LemmaScope::FoldedStanding {
+                clock: clock.clone(),
+                phase: *phase,
+            },
         }
     }
 
@@ -233,7 +242,7 @@ impl HubBridge {
                 Some(SharedLemma {
                     design_hash: self.design_hash,
                     property_hash: self.property_hash,
-                    scope,
+                    scope: scope.clone(),
                     clause,
                     source: self.source.clone(),
                     publisher_id: self.publisher_id,
@@ -260,7 +269,7 @@ impl HubBridge {
             property_hash: self.property_hash,
             scope: LemmaScope::Frame {
                 level,
-                folded: self.folded,
+                folded: self.folded.clone(),
             },
             clause,
             source: self.source.clone(),
@@ -286,7 +295,7 @@ impl HubBridge {
         let raw = self.hub.poll_standing(
             &mut self.standing_cursor,
             self.design_hash,
-            self.folded,
+            self.folded.as_ref(),
             self.publisher_id,
         );
         if raw.is_empty() {
@@ -348,7 +357,7 @@ impl HubBridge {
             &mut self.frame_cursor,
             self.design_hash,
             self.property_hash,
-            self.folded,
+            self.folded.as_ref(),
             self.publisher_id,
         );
         raw.into_iter()
@@ -394,16 +403,23 @@ pub fn publish_certified_to_hub(
     if inv.is_empty() {
         return;
     }
-    let index: HashMap<u32, u32> = orig
+    let index: HashMap<u32, LatchKey> = orig
         .latches
         .iter()
         .enumerate()
-        .map(|(i, l)| (var(l.lit), i as u32))
+        .map(|(i, l)| {
+            let key = p
+                .latch_keys
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| LatchKey::index(i as u32));
+            (var(l.lit), key)
+        })
         .collect();
-    let scope = match p.folded {
+    let scope = match &p.folded {
         None => LemmaScope::Standing,
         Some(f) => LemmaScope::FoldedStanding {
-            clock: f.clock,
+            clock: f.clock_key.clone(),
             phase: f.phase,
         },
     };
@@ -413,12 +429,12 @@ pub fn publish_certified_to_hub(
         .filter_map(|c| {
             let clause: CanonicalClause = c
                 .iter()
-                .map(|&l| Some((*index.get(&var(l))?, is_neg(l))))
+                .map(|&l| Some((index.get(&var(l))?.clone(), is_neg(l))))
                 .collect::<Option<_>>()?;
             Some(SharedLemma {
                 design_hash: p.design_hash,
                 property_hash: p.property_hash,
-                scope,
+                scope: scope.clone(),
                 clause,
                 source: "certified".into(),
                 publisher_id: pub_id,

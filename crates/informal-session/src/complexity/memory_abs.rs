@@ -14,7 +14,13 @@ pub fn format_memory_abstractions(abs: &[MemoryAbstraction]) -> String {
         return String::new();
     }
     abs.iter()
-        .map(|a| format!("memory {} (slots={})", a.signal, a.tracked_slots))
+        .map(|a| {
+            if a.tracked_slots == 0 {
+                format!("memory {} (slots=0, free-read)", a.signal)
+            } else {
+                format!("memory {} (slots={})", a.signal, a.tracked_slots)
+            }
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -183,35 +189,37 @@ pub fn apply_memory_abstractions(
                     .chars()
                     .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                     .collect();
-                let n_slots = abs.tracked_slots.max(1);
-                let z_idx = alloc();
-                let _ = writeln!(out, "{z_idx} zero {idx_sort}");
-                let z_elem = alloc();
-                let _ = writeln!(out, "{z_elem} zero {elem_sort}");
+                let n_slots = abs.tracked_slots;
                 let mut slots = Vec::with_capacity(n_slots);
-                for slot_idx in 0..n_slots {
-                    let vld = alloc();
-                    let _ = writeln!(
-                        out,
-                        "{vld} state {sort1} informal_abs_mem_vld_{clean}_{slot_idx}"
-                    );
-                    let iv = alloc();
-                    let _ = writeln!(out, "{iv} init {sort1} {vld} {z1_global}");
-                    let adr = alloc();
-                    let _ = writeln!(
-                        out,
-                        "{adr} state {idx_sort} informal_abs_mem_addr_{clean}_{slot_idx}"
-                    );
-                    let ia = alloc();
-                    let _ = writeln!(out, "{ia} init {idx_sort} {adr} {z_idx}");
-                    let val = alloc();
-                    let _ = writeln!(
-                        out,
-                        "{val} state {elem_sort} informal_abs_mem_val_{clean}_{slot_idx}"
-                    );
-                    let idata = alloc();
-                    let _ = writeln!(out, "{idata} init {elem_sort} {val} {z_elem}");
-                    slots.push((vld as i64, adr as i64, val as i64));
+                if n_slots > 0 {
+                    let z_idx = alloc();
+                    let _ = writeln!(out, "{z_idx} zero {idx_sort}");
+                    let z_elem = alloc();
+                    let _ = writeln!(out, "{z_elem} zero {elem_sort}");
+                    for slot_idx in 0..n_slots {
+                        let vld = alloc();
+                        let _ = writeln!(
+                            out,
+                            "{vld} state {sort1} informal_abs_mem_vld_{clean}_{slot_idx}"
+                        );
+                        let iv = alloc();
+                        let _ = writeln!(out, "{iv} init {sort1} {vld} {z1_global}");
+                        let adr = alloc();
+                        let _ = writeln!(
+                            out,
+                            "{adr} state {idx_sort} informal_abs_mem_addr_{clean}_{slot_idx}"
+                        );
+                        let ia = alloc();
+                        let _ = writeln!(out, "{ia} init {idx_sort} {adr} {z_idx}");
+                        let val = alloc();
+                        let _ = writeln!(
+                            out,
+                            "{val} state {elem_sort} informal_abs_mem_val_{clean}_{slot_idx}"
+                        );
+                        let idata = alloc();
+                        let _ = writeln!(out, "{idata} init {elem_sort} {val} {z_elem}");
+                        slots.push((vld as i64, adr as i64, val as i64));
+                    }
                 }
                 array_exprs.insert(
                     l.id,
@@ -237,6 +245,12 @@ pub fn apply_memory_abstractions(
         if l.op == Op::Write {
             let arr_orig = l.args[0].unsigned_abs() as u32;
             if let Some(ae) = array_exprs.get(&arr_orig).cloned() {
+                if ae.slots.is_empty() {
+                    // `-slots 0`: pure free-read abstraction — writes have no tracked
+                    // storage and drop cleanly out of the solver COI.
+                    array_exprs.insert(l.id, ae);
+                    continue;
+                }
                 let waddr = tr(l.args[1], &node_map)?;
                 let wdata = tr(l.args[2], &node_map)?;
                 let k = ae.slots.len();

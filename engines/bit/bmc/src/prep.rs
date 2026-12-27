@@ -22,7 +22,7 @@ use crate::{cnf, scorr, store};
 use informal_aig::preprocess::{self as pre, InputMap, LatchMap};
 use informal_aig::{is_neg, var, Aig, Init};
 use informal_engine::{
-    Certificate, CheckRequest, Effort, EngineResult, ModelFormat, RunContext, Verdict,
+    Certificate, CheckRequest, Effort, EngineResult, LatchKey, ModelFormat, RunContext, Verdict,
 };
 use informal_sat::Sat;
 use std::collections::HashMap;
@@ -36,26 +36,84 @@ pub const FORMATS: [ModelFormat; 2] = [ModelFormat::Aiger, ModelFormat::Btor2];
 /// How a prepared model was clock-folded (see `preprocess::fold_clock`):
 /// the clock's latch index and phase in the loaded model, and the
 /// prepared model's literal for the fold's `ok` latch.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Folded {
     /// Index of the folded free-running toggle clock latch in the loaded model.
     pub clock: usize,
+    /// Canonical identity of the folded clock latch (survives COI renumbering).
+    pub clock_key: LatchKey,
     /// Initial phase of the clock latch (`false` = 0, `true` = 1).
     pub phase: bool,
     /// Literal of the synthetic `ok` latch in the prepared model (if any).
     pub ok: Option<informal_aig::Lit>,
 }
 
+/// Split a bit-level signal name `"foo[3]"` -> `("foo", 3)` or `"foo"` -> `("foo", 0)`.
+fn split_bit_suffix(raw: &str) -> (&str, u32) {
+    if let Some(rest) = raw.strip_suffix(']') {
+        if let Some((base, idx_str)) = rest.rsplit_once('[') {
+            if !base.is_empty() {
+                if let Ok(bit) = idx_str.parse::<u32>() {
+                    return (base, bit);
+                }
+            }
+        }
+    }
+    (raw, 0)
+}
+
+/// True when `base` is the anonymous Btor2 line-ID fallback (`s<digits>`) synthesized
+/// for unnamed Btor2 `state` lines in `from_btor2_raw`.
+fn is_anon_btor_state_name(base: &str) -> bool {
+    base.strip_prefix('s')
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Derive canonical [`LatchKey`] identities for every latch in `g` (parallel to
+/// `g.latches`). Named Btor2/AIGER latches get `LatchKey::Symbol(name, bit)` when
+/// unique; unnamed or colliding latches fall back safely to `LatchKey::Index(idx)`.
+pub fn latch_keys_of(g: &Aig) -> Vec<LatchKey> {
+    let mut keys: Vec<LatchKey> = Vec::with_capacity(g.latches.len());
+    let mut counts: HashMap<(String, u32), usize> = HashMap::new();
+    let mut parsed: Vec<Option<(String, u32)>> = Vec::with_capacity(g.latches.len());
+    for l in &g.latches {
+        let entry = g.names.get(&var(l.lit)).and_then(|raw| {
+            let (base, bit) = split_bit_suffix(raw);
+            if base.is_empty() || is_anon_btor_state_name(base) {
+                None
+            } else {
+                Some((base.to_string(), bit))
+            }
+        });
+        if let Some(ref k) = entry {
+            *counts.entry(k.clone()).or_insert(0) += 1;
+        }
+        parsed.push(entry);
+    }
+    for (idx, p) in parsed.into_iter().enumerate() {
+        let key = match p {
+            Some((base, bit)) if counts.get(&(base.clone(), bit)).copied() == Some(1) => {
+                LatchKey::symbol(base, bit)
+            }
+            _ => LatchKey::index(idx as u32),
+        };
+        keys.push(key);
+    }
+    keys
+}
+
 /// The parts of a prepared model before the CNF template.
 pub(crate) struct Loaded {
     pub(crate) aig: Aig,
     pub(crate) latch_map: LatchMap,
+    pub(crate) latch_keys: Vec<LatchKey>,
     pub(crate) input_map: InputMap,
     pub(crate) design_hash: u64,
     pub(crate) property_hash: u64,
     pub(crate) folded: Option<Folded>,
     pub(crate) merged: Vec<(informal_aig::Lit, informal_aig::Lit)>,
     pub(crate) lowered_expr_inits: bool,
+    pub(crate) is_liveness: bool,
 }
 
 /// Stage-1 shared base: parsed from disk, hashed, COI-simplified, and
@@ -64,12 +122,14 @@ pub(crate) struct Loaded {
 struct BaseLoaded {
     aig: Aig,
     latch_map: LatchMap,
+    latch_keys: Vec<LatchKey>,
     input_map: InputMap,
     design_hash: u64,
     property_hash: u64,
     merged: Vec<(informal_aig::Lit, informal_aig::Lit)>,
     can_fold: bool,
     lowered_expr_inits: bool,
+    is_liveness: bool,
 }
 
 fn has_free_clock(g: &Aig) -> bool {
@@ -96,8 +156,13 @@ fn load_base(req: &CheckRequest, ctx: &RunContext, tier: u8) -> Result<BaseLoade
     } else {
         g
     };
-    // Always compute design & property hashes so cached `Prepared` slots carry
-    // stable identities for both `INFORMAL_INV_STORE` and `LemmaHub`.
+    // Always compute design & property hashes and canonical latch keys so
+    // cached `Prepared` slots carry stable identities for both
+    // `INFORMAL_INV_STORE` and `LemmaHub`.
+    let is_liveness = !g.justice.is_empty()
+        || !g.fairness.is_empty()
+        || g.names.values().any(|n| n == informal_aig::l2s::SAVE);
+    let latch_keys = latch_keys_of(&g);
     let design_hash = store::design_hash(&g);
     let property_hash = store::property_hash(&g);
     let latch_lits: Vec<informal_aig::Lit> = g.latches.iter().map(|l| l.lit).collect();
@@ -186,16 +251,18 @@ fn load_base(req: &CheckRequest, ctx: &RunContext, tier: u8) -> Result<BaseLoade
             None => (g, map, imap),
         }
     };
-    let can_fold = has_free_clock(&g);
+    let can_fold = !is_liveness && has_free_clock(&g);
     Ok(BaseLoaded {
         aig: g,
         latch_map: map,
+        latch_keys,
         input_map: imap,
         design_hash,
         property_hash,
         merged,
         can_fold,
         lowered_expr_inits,
+        is_liveness,
     })
 }
 
@@ -239,31 +306,41 @@ fn derive_loaded(base: &BaseLoaded, fold: bool, ctx: &RunContext) -> Result<Load
             });
             let fl_map = pre::compose(&fl, &f, &map);
             let fi_map = pre::compose_inputs(&fi, &f, &imap);
+            let clock_key = base
+                .latch_keys
+                .get(orig_clock)
+                .cloned()
+                .unwrap_or_else(|| LatchKey::index(orig_clock as u32));
             return Ok(Loaded {
                 latch_map: pre::compose(&base.latch_map, &base.aig, &fl_map),
+                latch_keys: base.latch_keys.clone(),
                 input_map: pre::compose_inputs(&base.input_map, &base.aig, &fi_map),
                 aig: s,
                 design_hash: base.design_hash,
                 property_hash: base.property_hash,
                 folded: Some(Folded {
                     clock: orig_clock,
+                    clock_key,
                     phase: orig_phase,
                     ok,
                 }),
                 merged: base.merged.clone(),
                 lowered_expr_inits: base.lowered_expr_inits,
+                is_liveness: base.is_liveness,
             });
         }
     }
     Ok(Loaded {
         aig: base.aig.clone(),
         latch_map: base.latch_map.clone(),
+        latch_keys: base.latch_keys.clone(),
         input_map: base.input_map.clone(),
         design_hash: base.design_hash,
         property_hash: base.property_hash,
         folded: None,
         merged: base.merged.clone(),
         lowered_expr_inits: base.lowered_expr_inits,
+        is_liveness: base.is_liveness,
     })
 }
 
@@ -284,6 +361,8 @@ pub struct Prepared {
     _template: Arc<cnf::Template>,
     /// From the loaded model's latches to `aig`'s literals (certificates).
     pub latch_map: LatchMap,
+    /// Canonical symbol/index keys for the loaded model's latches (parallel to `latch_map`).
+    pub latch_keys: Vec<LatchKey>,
     /// From the loaded model's inputs to `aig`'s (UNSAFE certificates).
     pub input_map: InputMap,
     /// [`store::design_hash`] of the loaded model (transition + constraint cone).
@@ -299,6 +378,8 @@ pub struct Prepared {
     /// True when symbolic [`Init::Expr`] latches were lowered via
     /// [`informal_aig::aiger::lower_expr_inits`] before simplification.
     pub lowered_expr_inits: bool,
+    /// True when the loaded model originated from a liveness/justice property.
+    pub is_liveness: bool,
 }
 
 impl std::ops::Deref for Prepared {
@@ -478,12 +559,14 @@ fn build_prepared(ctx: &RunContext, base: &BaseLoaded, fold: bool) -> Result<Pre
     let Loaded {
         aig: g,
         latch_map: map,
+        latch_keys,
         input_map: imap,
         design_hash,
         property_hash,
         folded,
         merged,
         lowered_expr_inits,
+        is_liveness,
     } = derive_loaded(base, fold, ctx)?;
     if ctx.should_stop() {
         return Err(ctx.stop_reason().to_string());
@@ -496,12 +579,14 @@ fn build_prepared(ctx: &RunContext, base: &BaseLoaded, fold: bool) -> Result<Pre
         aig: g,
         _template: Arc::new(t),
         latch_map: map,
+        latch_keys,
         input_map: imap,
         design_hash,
         property_hash,
         folded,
         merged,
         lowered_expr_inits,
+        is_liveness,
     })
 }
 
@@ -646,7 +731,7 @@ mod tests {
         let ctx = RunContext::new(Duration::from_secs(5));
         let p = prepare_ctx_fold(&req, &ctx, true).unwrap();
         assert!(!p.merged.is_empty(), "scorr must merge duplicate latches");
-        let f = p.folded.expect("clock in COI must fold");
+        let f = p.folded.as_ref().expect("clock in COI must fold");
         assert_eq!(f.clock, 2, "must map back to loaded latch index 2");
         assert!(!f.phase);
 

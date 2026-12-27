@@ -2,20 +2,42 @@
 //! for [`Session`].
 
 use super::types::*;
-use super::{drop_assumptions, has_target, only_target, target_name};
+use super::{drop_assumptions, has_leading_clock, has_target, only_target, target_name};
 use anyhow::bail;
 
 impl Session {
-    /// The Btor2 model property `i` is proved on: the whole design with
-    /// every assumption of its task and this one target. Lowers the design.
+    /// The COI-pruned Btor2 model property `i` is proved on: the property's
+    /// backward cone with every active assumption of its task (excluding its
+    /// own `assume -from_assert` helper) and this one target. Lowers the design.
     pub fn model_for(&self, i: usize) -> Result<String, String> {
-        let (btor, _) = self.lower(&self.props[i].task)?;
+        let task = &self.props[i].task;
+        let (btor, _) = self.lower(task)?;
         let keep = self.check_name(i);
+        let self_helpers: Vec<String> = self
+            .props
+            .iter()
+            .filter(|p| {
+                p.enabled
+                    && p.kind == Kind::Assume
+                    && &p.task == task
+                    && p.from_assert.as_deref() == Some(keep.as_str())
+            })
+            .map(|p| target_name(&p.name))
+            .collect();
+        let (model, _) = informal_svlang::split_trace(&btor);
+        if let Ok(parsed) = informal_ir::parse(model) {
+            let pruned = informal_ir::isolate_target_and_prune(&parsed, &keep, &self_helpers)
+                .ok_or_else(|| format!("no check named {keep} in the model"))?;
+            return Ok(informal_ir::print(&pruned));
+        }
         if !has_target(&btor, &keep) {
             return Err(format!("no check named {keep} in the model"));
         }
-        let (model, _) = informal_svlang::split_trace(&btor);
-        Ok(only_target(model, &keep))
+        let mut iso = only_target(model, &keep);
+        if !self_helpers.is_empty() {
+            iso = drop_assumptions(&iso, &self_helpers);
+        }
+        Ok(iso)
     }
 
     /// With slang's view of the design, reject names the top module does
@@ -46,6 +68,12 @@ impl Session {
         for c in &self.clocks {
             self.check_names(&c.signal)
                 .map_err(|e| format!("clock {}: {e}", c.signal))?;
+        }
+        for group in &self.async_clock_groups {
+            for sig in group {
+                self.check_names(sig)
+                    .map_err(|e| format!("clock -async {sig}: {e}"))?;
+            }
         }
         Ok(())
     }
@@ -140,6 +168,8 @@ impl Session {
             black_box_modules: self.design.bbox.clone(),
             bbox_mul_width: self.design.bbox_mul,
             bbox_array_words: self.design.bbox_a,
+            bbox_array_bits: self.design.bbox_a_bits,
+            blast_max_bits: self.blast_max_bits,
             trace_outputs: false,
             skip_initial_checks: self.design.skip_initial_checks,
             verify_initial_checks: self.design.verify_initial_checks,
@@ -444,7 +474,15 @@ impl Session {
                         p.name
                     )
                 })?;
-                format!("@({} {}) {expr}", c.edge, c.signal)
+                let wrap_rst = !self.async_clock_groups.is_empty()
+                    && p.kind != Kind::Assume
+                    && !expr.starts_with("disable");
+                match (wrap_rst, &self.reset) {
+                    (true, Some(rst)) => {
+                        format!("@({} {}) disable iff ({rst}) ({expr})", c.edge, c.signal)
+                    }
+                    _ => format!("@({} {}) {expr}", c.edge, c.signal),
+                }
             };
             out.push((
                 target_name(&p.name),
@@ -491,6 +529,23 @@ impl Session {
         branch_covers: bool,
         toggle_covers: bool,
     ) -> Result<informal_svlang::Lowered, String> {
+        let top_prefix = self
+            .design
+            .top
+            .as_deref()
+            .map(|t| format!("{t}."))
+            .unwrap_or_default();
+        let blast_exclude: Vec<String> = self
+            .memory_abstractions
+            .iter()
+            .map(|m| {
+                if !top_prefix.is_empty() && !m.signal.starts_with(&top_prefix) {
+                    format!("{top_prefix}{}", m.signal)
+                } else {
+                    m.signal.clone()
+                }
+            })
+            .collect();
         let req = informal_svlang::Request {
             files: self.design.files.clone(),
             defines: self.design.defines.clone(),
@@ -518,6 +573,8 @@ impl Session {
                 .iter()
                 .map(|c| (c.signal.clone(), c.factor, c.phase))
                 .collect(),
+            async_clock_groups: self.async_clock_groups.clone(),
+            async_progress: self.async_progress,
             cover_targets: true,
             precondition_covers: self.preconditions && !branch_covers && !toggle_covers,
             witness_covers: (self.witnesses || self.effort == Effort::Max)
@@ -525,6 +582,9 @@ impl Session {
                 && !toggle_covers,
             bbox_mul_width: self.design.bbox_mul,
             bbox_array_words: self.design.bbox_a,
+            bbox_array_bits: self.design.bbox_a_bits,
+            blast_max_bits: self.blast_max_bits,
+            blast_exclude,
             branch_covers,
             toggle_covers,
             reset: self.reset.clone(),
@@ -544,6 +604,11 @@ impl Session {
         if let Some(n) = req.bbox_array_words {
             self.log(&format!(
                 "elaborate -bbox_a {n}: memories of >= {n} words have free read ports in this model"
+            ));
+        }
+        if let Some(bits) = req.bbox_array_bits {
+            self.log(&format!(
+                "elaborate -bbox_a_bits {bits}: memories of >= {bits} total bits have free read ports in this model"
             ));
         }
         // What the user chose to leave out is said with every model.
@@ -656,7 +721,7 @@ impl Session {
             l.btor2 = btor2;
             Ok(l)
         } else {
-            Err(format!("svlang: {}", l.errors.join("; ")))
+            Err(format!("svlang: {}", l.errors.join("\n")))
         }
     }
 
@@ -717,7 +782,7 @@ impl Session {
 /// `assume -from_assert`, emitting one constraint per matching `bad` line (`INF-H7`),
 /// failing closed on uncompiled `justice` liveness targets (`MC-8`), and bumping trailing
 /// `; informal-trace-outputs` IDs to stay monotonic.
-fn inject_rtl_assert_assumptions(
+pub(super) fn inject_rtl_assert_assumptions(
     btor: &str,
     helpers: &[(String, String)],
 ) -> Result<String, String> {
@@ -780,66 +845,4 @@ fn inject_rtl_assert_assumptions(
         out.push('\n');
     }
     Ok(out)
-}
-
-/// True iff `expr` begins with `@(...)`, optionally preceded by `disable iff (...)`.
-fn has_leading_clock(expr: &str) -> bool {
-    let is_id = |s: &str| {
-        s.chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-    };
-    let s = expr.trim_start();
-    if s.starts_with('@') {
-        return true;
-    }
-    let Some(r) = s.strip_prefix("disable").filter(|r| !is_id(r)) else {
-        return false;
-    };
-    let Some(r) = r.trim_start().strip_prefix("iff").filter(|r| !is_id(r)) else {
-        return false;
-    };
-    let r = r.trim_start();
-    if !r.starts_with('(') {
-        return false;
-    }
-    let mut depth = 0usize;
-    for (idx, ch) in r.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' if depth == 1 => return r[idx + 1..].trim_start().starts_with('@'),
-            ')' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    false
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{has_leading_clock, inject_rtl_assert_assumptions};
-
-    #[test]
-    fn inject_rtl_assert_assumptions_emits_all_multi_bad_and_rejects_justice() {
-        assert!(has_leading_clock("@(posedge clk) a"));
-        assert!(has_leading_clock("disable iff (!rst_n) @(posedge clk) a"));
-        assert!(!has_leading_clock(
-            "disable iff (rst) req |-> @(posedge clk_b) s_eventually gnt"
-        ));
-        assert!(!has_leading_clock("s_eventually gnt"));
-        let btor = "1 sort bitvec 1\n2 input 1 top.x\n3 input 1 top.y\n\
-            4 bad 2 top.a_multi\n5 bad 3 top.a_multi\n6 justice 1 2 top.a_live\n\
-            ; informal-trace-outputs\n7 output 2 top.out_x\n";
-        let out = inject_rtl_assert_assumptions(btor, &[("top.a_multi".into(), "m_multi".into())])
-            .unwrap();
-        assert!(out.contains("7 constraint -2 m_multi\n"), "{out}");
-        assert!(out.contains("8 constraint -3 m_multi\n"), "{out}");
-        assert!(out.contains("9 output 2 top.out_x\n"), "{out}");
-        let err = inject_rtl_assert_assumptions(btor, &[("top.a_live".into(), "m_live".into())])
-            .unwrap_err();
-        assert!(
-            err.contains("liveness") && err.contains("top.a_live"),
-            "{err}"
-        );
-    }
 }

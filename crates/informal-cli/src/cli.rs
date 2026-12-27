@@ -160,6 +160,10 @@ pub(crate) enum Cmd {
         /// model (docs/certificates.md).
         #[arg(long, value_name = "DIR", conflicts_with = "check")]
         certificate: Option<PathBuf>,
+        /// Maximum independent properties proved concurrently within a task
+        /// (`0` = auto bounded by host cores, `1` = sequential).
+        #[arg(short = 'j', long, value_name = "N", conflicts_with = "check")]
+        jobs: Option<usize>,
     },
     /// Serve one FPV session to an AI model as Model Context Protocol
     /// tools on standard input and output (docs/ai-interface.md). Replies

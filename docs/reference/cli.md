@@ -160,6 +160,7 @@ informal shell [script] [OPTIONS]
 | `--junit <PATH>` | — | Write JUnit XML summary of proved/falsified/covered properties after executing the script |
 | `--fail-on-cex` | — | Exit with status 10 if any assertion has a counterexample (or cover is unreachable) |
 | `--certificate <DIR>` | — | Write the certificate of every property the in-house engines settle into this directory, as `check --certificate` does for a model (docs/certificates.md) |
+| `-j, --jobs <N>` | — | Maximum independent properties proved concurrently within a task (`0` = auto bounded by host cores, `1` = sequential) |
 
 ### `informal mcp`
 

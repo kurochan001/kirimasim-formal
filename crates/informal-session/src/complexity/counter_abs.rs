@@ -12,9 +12,16 @@ pub fn format_abstractions(abs: &[CounterAbstraction]) -> String {
         return String::new();
     }
     abs.iter()
-        .map(|a| match a.threshold {
-            Some(k) => format!("counter {} (threshold={k})", a.signal),
-            None => format!("counter {} (free)", a.signal),
+        .map(|a| {
+            let mut parts = Vec::new();
+            match a.threshold {
+                Some(k) => parts.push(format!("threshold={k}")),
+                None => parts.push("free".to_string()),
+            }
+            if let Some(v) = a.init_value {
+                parts.push(format!("init_value={v}"));
+            }
+            format!("counter {} ({})", a.signal, parts.join(", "))
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -152,8 +159,53 @@ pub fn apply_counter_abstractions(
 
                 let jump_en = alloc();
                 let _ = writeln!(out, "{jump_en} input {sort1} informal_abs_jump_{clean}");
-                let mux_nxt = match abs.threshold {
-                    Some(k) => {
+                let mux_nxt = match (abs.threshold, abs.init_value) {
+                    (Some(k), Some(init_v)) if init_v > k => {
+                        // Down-counter starting at `init_v` counting toward `k`:
+                        // allow sound jump to `target = k + 1` (if `< init_v`, else `k`)
+                        // while `target < st <= init_v`.
+                        let target_val = k.saturating_add(1).min(init_v);
+                        let t_bits = bits_of_u64_msb_first(target_val, w);
+                        let c_target = alloc();
+                        let _ = writeln!(out, "{c_target} const {srt} {t_bits}");
+                        let i_bits = bits_of_u64_msb_first(init_v, w);
+                        let c_init = alloc();
+                        let _ = writeln!(out, "{c_init} const {srt} {i_bits}");
+                        let above_t = alloc();
+                        let _ = writeln!(out, "{above_t} ugt {sort1} {st_new} {c_target}");
+                        let le_init = alloc();
+                        let _ = writeln!(out, "{le_init} ulte {sort1} {st_new} {c_init}");
+                        let in_range = alloc();
+                        let _ = writeln!(out, "{in_range} and {sort1} {above_t} {le_init}");
+                        let do_jump = alloc();
+                        let _ = writeln!(out, "{do_jump} and {sort1} {jump_en} {in_range}");
+                        let mux = alloc();
+                        let _ = writeln!(out, "{mux} ite {srt} {do_jump} {c_target} {orig_nxt}");
+                        mux
+                    }
+                    (Some(k), Some(init_v)) => {
+                        // Up-counter starting at `init_v` counting toward `k`:
+                        // allow sound jump to `k - 1` while `init_v <= st < k - 1`.
+                        let target_val = k.saturating_sub(1);
+                        let t_bits = bits_of_u64_msb_first(target_val, w);
+                        let c_target = alloc();
+                        let _ = writeln!(out, "{c_target} const {srt} {t_bits}");
+                        let i_bits = bits_of_u64_msb_first(init_v, w);
+                        let c_init = alloc();
+                        let _ = writeln!(out, "{c_init} const {srt} {i_bits}");
+                        let ge_init = alloc();
+                        let _ = writeln!(out, "{ge_init} ugte {sort1} {st_new} {c_init}");
+                        let below = alloc();
+                        let _ = writeln!(out, "{below} ult {sort1} {st_new} {c_target}");
+                        let in_range = alloc();
+                        let _ = writeln!(out, "{in_range} and {sort1} {ge_init} {below}");
+                        let do_jump = alloc();
+                        let _ = writeln!(out, "{do_jump} and {sort1} {jump_en} {in_range}");
+                        let mux = alloc();
+                        let _ = writeln!(out, "{mux} ite {srt} {do_jump} {c_target} {orig_nxt}");
+                        mux
+                    }
+                    (Some(k), None) => {
                         let target_val = k.saturating_sub(1);
                         let bits = bits_of_u64_msb_first(target_val, w);
                         let c_id = alloc();
@@ -166,7 +218,23 @@ pub fn apply_counter_abstractions(
                         let _ = writeln!(out, "{mux} ite {srt} {do_jump} {c_id} {orig_nxt}");
                         mux
                     }
-                    None => {
+                    (None, Some(init_v)) => {
+                        // Free jump guarded by `st >= init_v` so values below
+                        // `init_v` follow exact concrete transitions.
+                        let i_bits = bits_of_u64_msb_first(init_v, w);
+                        let c_init = alloc();
+                        let _ = writeln!(out, "{c_init} const {srt} {i_bits}");
+                        let ge_init = alloc();
+                        let _ = writeln!(out, "{ge_init} ugte {sort1} {st_new} {c_init}");
+                        let do_jump = alloc();
+                        let _ = writeln!(out, "{do_jump} and {sort1} {jump_en} {ge_init}");
+                        let free_val = alloc();
+                        let _ = writeln!(out, "{free_val} input {srt} informal_abs_val_{clean}");
+                        let mux = alloc();
+                        let _ = writeln!(out, "{mux} ite {srt} {do_jump} {free_val} {orig_nxt}");
+                        mux
+                    }
+                    (None, None) => {
                         let free_val = alloc();
                         let _ = writeln!(out, "{free_val} input {srt} informal_abs_val_{clean}");
                         let mux = alloc();

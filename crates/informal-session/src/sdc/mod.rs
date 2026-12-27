@@ -379,10 +379,116 @@ pub fn apply_sdc_mode_to_session(s: &mut Session, mode: &str) -> Result<(), Stri
         }
         if !new_clocks.is_empty() {
             s.clocks = new_clocks;
+            s.clock_periods.clear();
         }
     }
 
-    // 2. Replace any prior SDC mode case-analysis assumptions with the active mode's constraints.
+    // 2. Apply asynchronous clock groups from `set_clock_groups -asynchronous`.
+    // Refine partitions across all `-asynchronous` statements so overlapping
+    // declarations never silently merge clocks separated by a later statement,
+    // and only push top-level input ports (logging a warning for internal nets).
+    let top_input_ports: BTreeSet<String> = s
+        .elab
+        .as_ref()
+        .and_then(|d| {
+            d.hierarchy
+                .iter()
+                .find(|sc| sc.name == top || sc.path == top)
+                .or_else(|| d.hierarchy.first())
+        })
+        .map(|sc| {
+            sc.signals
+                .iter()
+                .filter(|sig| sig.kind == "port" && sig.dir.as_deref() == Some("input"))
+                .map(|sig| sig.name.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let resolve_sdc_clock = |cname: &str, warnings: &mut Vec<String>| -> Vec<String> {
+        let mut raw = Vec::new();
+        if let Some(c) = mc.clocks.iter().find(|c| c.name == cname) {
+            if c.targets.is_empty() {
+                raw.push(c.name.trim_start_matches('/').replace('/', "."));
+            } else {
+                for tgt in &c.targets {
+                    raw.push(tgt.trim_start_matches('/').replace('/', "."));
+                }
+            }
+        } else if let Some(gc) = mc.generated_clocks.iter().find(|gc| gc.name == cname) {
+            for tgt in &gc.targets {
+                raw.push(tgt.trim_start_matches('/').replace('/', "."));
+            }
+        } else {
+            raw.push(cname.trim_start_matches('/').replace('/', "."));
+        }
+        let mut out = Vec::new();
+        for sig in raw {
+            if !known_signals.is_empty() && !known_signals.contains(&sig) {
+                continue;
+            }
+            if !top_input_ports.is_empty() && !top_input_ports.contains(&sig) {
+                warnings.push(format!(
+                    "read_sdc: asynchronous clock group references non-input clock `{sig}` (from `{cname}`): FreeAsync only drives top-level input clock ports; skipping `{sig}`"
+                ));
+                continue;
+            }
+            out.push(sig);
+        }
+        out
+    };
+    let mut async_warnings = Vec::new();
+    let mut async_stmts: Vec<Vec<BTreeSet<String>>> = Vec::new();
+    let mut ordered_clocks: Vec<String> = Vec::new();
+    let mut ordered_seen = BTreeSet::new();
+    for cg in &mc.clock_groups {
+        if cg.relation != ClockGroupKind::Asynchronous {
+            continue;
+        }
+        let mut stmt_groups: Vec<BTreeSet<String>> = Vec::new();
+        for grp in &cg.groups {
+            let mut set = BTreeSet::new();
+            for cname in grp {
+                for sig in resolve_sdc_clock(cname, &mut async_warnings) {
+                    if ordered_seen.insert(sig.clone()) {
+                        ordered_clocks.push(sig.clone());
+                    }
+                    set.insert(sig);
+                }
+            }
+            if !set.is_empty() {
+                stmt_groups.push(set);
+            }
+        }
+        if !stmt_groups.is_empty() {
+            async_stmts.push(stmt_groups);
+        }
+    }
+    for w in async_warnings {
+        s.log(&w);
+    }
+    let mut partitions: BTreeMap<Vec<Vec<usize>>, Vec<String>> = BTreeMap::new();
+    let mut part_order: Vec<Vec<Vec<usize>>> = Vec::new();
+    for sig in &ordered_clocks {
+        let signature: Vec<Vec<usize>> = async_stmts
+            .iter()
+            .map(|stmt| {
+                stmt.iter()
+                    .enumerate()
+                    .filter_map(|(gi, g)| g.contains(sig).then_some(gi))
+                    .collect()
+            })
+            .collect();
+        if !partitions.contains_key(&signature) {
+            part_order.push(signature.clone());
+        }
+        partitions.entry(signature).or_default().push(sig.clone());
+    }
+    s.async_clock_groups = part_order
+        .into_iter()
+        .filter_map(|sig| partitions.remove(&sig))
+        .collect();
+
+    // 3. Replace any prior SDC mode case-analysis assumptions with the active mode's constraints.
     s.props.retain(|p| !p.name.starts_with("sdc_mode_case_"));
     for ca in &mc.case_analyses {
         for tgt in &ca.targets {

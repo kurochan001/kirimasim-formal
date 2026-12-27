@@ -471,7 +471,7 @@ impl NonResettableRegs {
 }
 
 /// What to compile, and for a model how.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Request {
     /// Ordered list of SystemVerilog source files to compile.
     pub files: Vec<PathBuf>,
@@ -569,6 +569,23 @@ pub struct Request {
     pub bbox_mul_width: Option<u32>,
     /// Model only: box memories with `>= N` words (`elaborate -bbox_a N`).
     pub bbox_array_words: Option<usize>,
+    /// Model only: box memories with `>= N` total bits (`elaborate -bbox_a_bits N`).
+    pub bbox_array_bits: Option<usize>,
+    /// Model only: maximum total bit budget (`depth * width`) for blasting
+    /// memories into per-word registers (`None` = word-count limit only).
+    /// Defaults to `Some(crate::BLAST_MAX_BITS)`.
+    pub blast_max_bits: Option<usize>,
+    /// Model only: memory names/patterns excluded from register blasting so
+    /// they remain `Sort::Array` (used automatically by `abstract -memory`).
+    pub blast_exclude: Vec<String>,
+    /// Model only: asynchronous clock groups (`clock -async`, SDC
+    /// `set_clock_groups -asynchronous`), each group driven by an independent
+    /// free 1-bit tick input (`FreeAsync` mode).
+    pub async_clock_groups: Vec<Vec<String>>,
+    /// Model only: when `true` (default) and `async_clock_groups` is non-empty,
+    /// emit the `async_progress` fairness/progress constraint unless disabled
+    /// or overridden by latch/unclocked-check semantics.
+    pub async_progress: bool,
     /// Model only: synthesize branch true/false covers (`check_cov`).
     pub branch_covers: bool,
     /// Model only: synthesize register rise/fall toggle covers (`check_cov`).
@@ -577,6 +594,49 @@ pub struct Request {
     pub tristate_contention_checks: bool,
     /// Model only: synthesize non-pulled internal tri-state bus floating assertions.
     pub tristate_floating_checks: bool,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            defines: Vec::new(),
+            incdirs: Vec::new(),
+            library_dirs: Vec::new(),
+            library_files: Vec::new(),
+            library_exts: Vec::new(),
+            top: None,
+            params: Vec::new(),
+            trace_outputs: false,
+            cut_points: Vec::new(),
+            black_box_modules: Vec::new(),
+            black_box_instances: Vec::new(),
+            cover_targets: false,
+            clocks: Vec::new(),
+            properties: Vec::new(),
+            reset: None,
+            non_resettable_regs: NonResettableRegs::default(),
+            tick: TickReset::default(),
+            skip_initial_checks: false,
+            verify_initial_checks: false,
+            isunknown_is_false: false,
+            strict_case_eq: false,
+            x_is_zero: false,
+            precondition_covers: false,
+            witness_covers: false,
+            bbox_mul_width: None,
+            bbox_array_words: None,
+            bbox_array_bits: None,
+            blast_max_bits: Some(crate::BLAST_MAX_BITS),
+            blast_exclude: Vec::new(),
+            async_clock_groups: Vec::new(),
+            async_progress: true,
+            branch_covers: false,
+            toggle_covers: false,
+            tristate_contention_checks: false,
+            tristate_floating_checks: false,
+        }
+    }
 }
 
 /// How long the reset lasts in a model that drives the clocks, where one

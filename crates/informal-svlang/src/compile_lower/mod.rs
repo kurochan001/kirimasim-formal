@@ -67,6 +67,8 @@ pub(crate) fn hint(message: &str) -> &'static str {
         " (`set_lowering isunknown_is_false on` lowers $isunknown as 0)"
     } else if message.contains("$countbits with x/z") {
         " (`set_lowering isunknown_is_false on` treats x/z control bits as matching 0 bits)"
+    } else if message.contains("ambiguous X/Z operands") {
+        " (`set_lowering isunknown_is_false on` treats X/Z comparisons in 2-state, or use `check_xprop` / `check_sec -x_mode dual_rail` for exact 4-state semantics)"
     } else if message.contains("case equality (=== / !==) against X/Z literal") {
         " (`set_lowering isunknown_is_false on` treats X/Z comparisons as false/true in 2-state)"
     } else if message.contains("case equality (=== / !==) on 4-state values") {
@@ -81,6 +83,8 @@ pub(crate) fn hint(message: &str) -> &'static str {
 pub(crate) fn show(d: &NetlistDiag) -> String {
     if d.file.is_empty() {
         d.message.clone()
+    } else if d.loc.column > 0 {
+        format!("{}:{}:{}: {}", d.file, d.loc.line, d.loc.column, d.message)
     } else {
         format!("{}:{}: {}", d.file, d.loc.line, d.message)
     }
@@ -132,7 +136,7 @@ pub(crate) fn model_cancel(
     base: &Netlist,
     timing: &ModelTiming<'_>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
-) -> Result<(btor2::Model, Vec<RtlProperty>), Vec<String>> {
+) -> Result<(btor2::Model, Vec<RtlProperty>, Option<u32>), Vec<String>> {
     let cancelled = || cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
     if cancelled() {
         return Err(vec!["cancelled".into()]);
@@ -241,6 +245,8 @@ pub(crate) fn model_cancel(
             phase: *phase,
         })
         .collect();
+    options.async_clock_groups = req.async_clock_groups.clone();
+    options.async_progress = req.async_progress;
     if let Some(text) = &req.reset {
         let value = reset_value(comp, design, &mut nl, text, req.isunknown_is_false)
             .map_err(|e| vec![e])?;
@@ -249,6 +255,11 @@ pub(crate) fn model_cancel(
             steps: timing.reset_steps,
         });
     }
+    let fp_reset_steps = if req.reset.is_some() && req.async_clock_groups.is_empty() {
+        full_period_reset_steps(&nl, req)
+    } else {
+        None
+    };
     let mut m = btor2::write(&nl, &options).map_err(|e| {
         let msg = e.to_string();
         vec![format!("{msg}{}", hint(&msg))]
@@ -256,7 +267,106 @@ pub(crate) fn model_cancel(
     if req.trace_outputs {
         append_alias_trace_outputs(&nl, &mut m.btor2);
     }
-    Ok((m, properties))
+    Ok((m, properties, fp_reset_steps))
+}
+
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// Convert a half-cycle reset window (`req.tick.steps`) to the exact number of
+/// stride-`S` compressed full-period steps covering `[0, req.tick.steps)` on
+/// the post-property netlist `nl` (which includes property-only clocks).
+fn full_period_reset_steps(nl: &Netlist, req: &Request) -> Option<u32> {
+    use svlang::netlist::{Edge, ValueKind};
+    let mut active: std::collections::HashMap<svlang::netlist::ValueId, (String, Edge)> =
+        std::collections::HashMap::new();
+    let mut mixed_edge = false;
+    let mut record = |c: svlang::netlist::ClockSpec| {
+        if let ValueKind::Input(i) = nl.value(c.signal).kind {
+            let name = &nl.inputs[i].name;
+            match active.get(&c.signal) {
+                Some((_, prev)) if *prev != c.edge => mixed_edge = true,
+                Some(_) => {}
+                None => {
+                    active.insert(c.signal, (name.clone(), c.edge));
+                }
+            }
+        }
+    };
+    for s in &nl.states {
+        if !s.model_step {
+            if let Some(c) = s.clock {
+                record(c);
+            }
+        }
+    }
+    for m in &nl.memories {
+        for wp in &m.writes {
+            if let Some(c) = wp.clock {
+                record(c);
+            }
+        }
+    }
+    for s in &nl.sampled {
+        if let Some(c) = s.clock {
+            record(c);
+        }
+    }
+    for c in &nl.checks {
+        if let Some(k) = c.clock {
+            record(k);
+        }
+    }
+    for l in &nl.liveness {
+        record(l.clock);
+    }
+    for v in &nl.values {
+        if let ValueKind::ClockEdge(k) = v.kind {
+            record(k);
+        }
+    }
+    if active.is_empty() || mixed_edge {
+        return None;
+    }
+    let mut schedule: Vec<(u64, u64)> = Vec::with_capacity(active.len());
+    for (name, edge) in active.values() {
+        let (half, phase) = req
+            .clocks
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .map_or((1u64, 0u64), |&(_, f, p)| {
+                (u64::from(f.max(1)), u64::from(p))
+            });
+        let full_period = 2 * half;
+        let edge_base = match edge {
+            Edge::Posedge => half - 1,
+            Edge::Negedge => full_period - 1,
+            Edge::AnyEdge => return None,
+        };
+        let edge_offset = (phase + edge_base) % full_period;
+        schedule.push((full_period, edge_offset));
+    }
+    let p_gcd = schedule.iter().fold(0u64, |acc, &(fp, _)| gcd_u64(acc, fp));
+    let off0 = schedule[0].1;
+    let diff_gcd = schedule
+        .iter()
+        .fold(0u64, |acc, &(_, off)| gcd_u64(acc, off.abs_diff(off0)));
+    let stride = gcd_u64(p_gcd, diff_gcd);
+    if stride <= 1 {
+        return None;
+    }
+    let rem = off0 % stride;
+    let half_steps = u64::from(req.tick.steps);
+    let compressed = if half_steps <= rem {
+        0
+    } else {
+        (half_steps - rem).div_ceil(stride)
+    };
+    Some(compressed as u32)
 }
 
 /// Emits `output <nid> <alias>` lines in the trace section for nets/ports in

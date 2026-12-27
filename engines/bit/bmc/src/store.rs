@@ -16,6 +16,7 @@
 //! checks the whole invariant again.
 
 use informal_aig::{var, Aig, Init, Node};
+use informal_engine::{CanonicalClause, LatchKey};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -96,6 +97,13 @@ pub fn design_hash(g: &Aig) -> u64 {
                 add(e as u64);
             }
         }
+        if let Some(name) = g.names.get(&var(l.lit)) {
+            add(14);
+            add(name.len() as u64);
+            for b in name.bytes() {
+                add(b as u64);
+            }
+        }
     }
     add(g.constraints.len() as u64);
     for &c in &g.constraints {
@@ -153,28 +161,92 @@ fn path(dir: &std::path::Path, hash: u64) -> PathBuf {
     dir.join(format!("{hash:016x}.inv"))
 }
 
-fn parse(text: &str) -> BTreeSet<IdxClause> {
+fn parse_lit(tok: &str) -> Option<(LatchKey, bool)> {
+    if let Some(rest) = tok.strip_prefix("!s:") {
+        let (name, bit_str) = rest.rsplit_once(':')?;
+        let bit = bit_str.parse::<u32>().ok()?;
+        return (!name.is_empty()).then(|| (LatchKey::symbol(name, bit), true));
+    }
+    if let Some(rest) = tok.strip_prefix("s:") {
+        let (name, bit_str) = rest.rsplit_once(':')?;
+        let bit = bit_str.parse::<u32>().ok()?;
+        return (!name.is_empty()).then(|| (LatchKey::symbol(name, bit), false));
+    }
+    let x: i64 = tok.parse().ok()?;
+    (x != 0).then(|| (LatchKey::index((x.unsigned_abs() - 1) as u32), x < 0))
+}
+
+fn format_lit(key: &LatchKey, negated: bool) -> String {
+    match key {
+        LatchKey::Symbol(name, bit) => {
+            if negated {
+                format!("!s:{name}:{bit}")
+            } else {
+                format!("s:{name}:{bit}")
+            }
+        }
+        LatchKey::Index(i) => {
+            let x = *i as i64 + 1;
+            if negated {
+                (-x).to_string()
+            } else {
+                x.to_string()
+            }
+        }
+    }
+}
+
+fn parse_canonical(text: &str) -> BTreeSet<CanonicalClause> {
     text.lines()
         .filter_map(|line| {
-            let c: Option<IdxClause> = line
+            let mut c: CanonicalClause = line
                 .split_whitespace()
-                .map(|t| {
-                    let x: i64 = t.parse().ok()?;
-                    (x != 0).then(|| ((x.unsigned_abs() - 1) as u32, x < 0))
+                .map(parse_lit)
+                .collect::<Option<_>>()?;
+            c.sort_unstable();
+            c.dedup();
+            (!c.is_empty()).then_some(c)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+fn parse(text: &str) -> BTreeSet<IdxClause> {
+    parse_canonical(text)
+        .into_iter()
+        .filter_map(|c| {
+            c.into_iter()
+                .map(|(k, n)| match k {
+                    LatchKey::Index(i) => Some((i, n)),
+                    LatchKey::Symbol(_, _) => None,
                 })
-                .collect();
-            c.filter(|c| !c.is_empty())
+                .collect()
         })
         .collect()
 }
 
 /// The clauses stored for the design (empty when there are none).
 pub fn load(hash: u64) -> Vec<IdxClause> {
+    load_canonical(hash)
+        .into_iter()
+        .filter_map(|c| {
+            c.into_iter()
+                .map(|(k, n)| match k {
+                    LatchKey::Index(i) => Some((i, n)),
+                    LatchKey::Symbol(_, _) => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Load symbol- or index-keyed canonical clauses stored for `hash`.
+pub fn load_canonical(hash: u64) -> Vec<CanonicalClause> {
     let Some(dir) = dir() else {
         return Vec::new();
     };
     std::fs::read_to_string(path(&dir, hash))
-        .map(|t| parse(&t).into_iter().collect())
+        .map(|t| parse_canonical(&t).into_iter().collect())
         .unwrap_or_default()
 }
 
@@ -182,6 +254,15 @@ pub fn load(hash: u64) -> Vec<IdxClause> {
 /// written to a temporary file and renamed so a reader never sees half
 /// of it. Returns how many clauses the file holds afterwards.
 pub fn save(hash: u64, clauses: &[IdxClause]) -> std::io::Result<usize> {
+    let canonical: Vec<CanonicalClause> = clauses
+        .iter()
+        .map(|c| c.iter().map(|&(i, n)| (LatchKey::index(i), n)).collect())
+        .collect();
+    save_canonical(hash, &canonical)
+}
+
+/// Save canonical (symbol- or index-keyed) clauses to the design's store file.
+pub fn save_canonical(hash: u64, clauses: &[CanonicalClause]) -> std::io::Result<usize> {
     let Some(dir) = dir() else {
         return Ok(0);
     };
@@ -194,7 +275,7 @@ pub fn save(hash: u64, clauses: &[IdxClause]) -> std::io::Result<usize> {
     std::fs::create_dir_all(&dir)?;
     let file = path(&dir, hash);
     let mut all = std::fs::read_to_string(&file)
-        .map(|t| parse(&t))
+        .map(|t| parse_canonical(&t))
         .unwrap_or_default();
     for c in clauses {
         if all.len() >= MAX_CLAUSES {
@@ -209,12 +290,11 @@ pub fn save(hash: u64, clauses: &[IdxClause]) -> std::io::Result<usize> {
     }
     let mut text = String::new();
     for c in &all {
-        for (k, &(i, n)) in c.iter().enumerate() {
+        for (k, (key, n)) in c.iter().enumerate() {
             if k > 0 {
                 text.push(' ');
             }
-            let x = i as i64 + 1;
-            text.push_str(&(if n { -x } else { x }).to_string());
+            text.push_str(&format_lit(key, *n));
         }
         text.push('\n');
     }
@@ -261,5 +341,13 @@ mod tests {
         assert!(got.contains(&vec![(1, true)]));
         assert!(got.contains(&vec![(6, false), (7, false), (8, true)]));
         assert_eq!(got.len(), 3);
+
+        let sym_text = "s:top.cnt:0 !s:top.cnt:2\n!s:u_core.flag:0\n";
+        let got_sym: Vec<CanonicalClause> = parse_canonical(sym_text).into_iter().collect();
+        assert!(got_sym.contains(&vec![
+            (LatchKey::symbol("top.cnt", 0), false),
+            (LatchKey::symbol("top.cnt", 2), true),
+        ]));
+        assert!(got_sym.contains(&vec![(LatchKey::symbol("u_core.flag", 0), true)]));
     }
 }

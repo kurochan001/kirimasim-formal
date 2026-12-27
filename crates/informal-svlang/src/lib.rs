@@ -49,6 +49,12 @@ pub use types::{
 /// ones stay Btor2 arrays (which only some engines take).
 pub const BLAST_WORDS: usize = 4096;
 
+/// Maximum total bit budget (`depth * width`) for automatically blasting a
+/// memory into per-word registers; wider/deeper memories stay `Sort::Array`
+/// (and drop cleanly out of COI if unused, or can be abstracted via
+/// `abstract -memory` / `elaborate -bbox_a_bits`).
+pub const BLAST_MAX_BITS: usize = 8192;
+
 /// Elaborate and lower the design to a Btor2 model. Every labelled
 /// immediate assertion becomes a `bad` line named by its label, and
 /// immediate assumptions become constraints. A concurrent property, written

@@ -10,8 +10,8 @@ use crate::prep::{solver, unknown, Checked, Prepared};
 use crate::unroll::Unroll;
 use crate::{certify, ic3, invariant, mine, store};
 use informal_aig::Aig;
-use informal_engine::{Certificate, CheckRequest, RunContext, Verdict};
-use std::collections::{HashMap, HashSet};
+use informal_engine::{CanonicalClause, Certificate, CheckRequest, LatchKey, RunContext, Verdict};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// Experiment H1: mine two-literal invariants by simulation and prove them
@@ -134,7 +134,7 @@ pub fn certify_lemmas(
         inv.extend(certify::equalities(&p.merged));
         certify::check(&orig, &inv, &|| solver(ctx))?;
         if store::dir().is_some() {
-            store_invariant(&orig, p.design_hash, &inv);
+            store_invariant(&orig, p, &inv);
         }
         crate::hub::publish_certified_to_hub(&orig, p, &inv, ctx);
         cert = match raw_info {
@@ -209,7 +209,7 @@ pub fn certify_circuit_lemmas(
         if aux_ands.is_empty() {
             certify::check(&orig, &inv, &|| solver(ctx))?;
             if store::dir().is_some() {
-                store_invariant(&orig, p.design_hash, &inv);
+                store_invariant(&orig, p, &inv);
             }
             crate::hub::publish_certified_to_hub(&orig, p, &inv, ctx);
             cert = match raw_info {
@@ -346,23 +346,35 @@ pub(crate) fn without_ok(mut inv: Vec<certify::Clause>) -> Vec<certify::Clause> 
 }
 
 /// H15: add a certified invariant (clauses over the loaded model's latch
-/// literals) to the design's store.
-pub fn store_invariant(orig: &Aig, hash: u64, inv: &[certify::Clause]) {
-    let index: HashMap<u32, u32> = orig
+/// literals) to the design's store using canonical [`LatchKey`]s.
+pub fn store_invariant(orig: &Aig, p: &Prepared, inv: &[certify::Clause]) {
+    let index: HashMap<u32, LatchKey> = orig
         .latches
         .iter()
         .enumerate()
-        .map(|(i, l)| (informal_aig::var(l.lit), i as u32))
+        .map(|(i, l)| {
+            let key = p
+                .latch_keys
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| LatchKey::index(i as u32));
+            (informal_aig::var(l.lit), key)
+        })
         .collect();
-    let clauses: Vec<store::IdxClause> = inv
+    let clauses: Vec<CanonicalClause> = inv
         .iter()
         .filter_map(|c| {
             c.iter()
-                .map(|&l| Some((*index.get(&informal_aig::var(l))?, informal_aig::is_neg(l))))
+                .map(|&l| {
+                    Some((
+                        index.get(&informal_aig::var(l))?.clone(),
+                        informal_aig::is_neg(l),
+                    ))
+                })
                 .collect()
         })
         .collect();
-    match store::save(hash, &clauses) {
+    match store::save_canonical(p.design_hash, &clauses) {
         Ok(n) if std::env::var_os("INFORMAL_IC3_STATS").is_some() => {
             eprintln!(
                 "invariant store: {} clauses added, {n} held for this design",
@@ -379,42 +391,19 @@ pub fn store_invariant(orig: &Aig, hash: u64, inv: &[certify::Clause]) {
 /// most), as cubes for [`ic3::Ic3::assume_invariant`]. Empty when the
 /// store is off or has nothing.
 pub fn stored_invariant(p: &Prepared, ctx: &RunContext, name: &str) -> Vec<ic3::Cube> {
-    use informal_aig::{neg, FALSE, TRUE};
     if store::dir().is_none() {
         return Vec::new();
     }
     let t0 = Instant::now();
-    let clauses = store::load(p.design_hash);
+    let clauses = store::load_canonical(p.design_hash);
     if clauses.is_empty() {
         return Vec::new();
     }
-    let is_latch: HashSet<u32> = p.latches.iter().map(|l| informal_aig::var(l.lit)).collect();
-    let mut cands: Vec<ic3::Cube> = Vec::new();
-    'clause: for c in &clauses {
-        // The clause through the latch map; its negation is the cube.
-        let mut cube = Vec::with_capacity(c.len());
-        for &(i, n) in c {
-            let Some(Some(l)) = p.latch_map.get(i as usize).copied() else {
-                continue 'clause; // a latch outside this property's cone
-            };
-            let l = if n { neg(l) } else { l };
-            if l == TRUE {
-                continue 'clause; // holds anyway
-            }
-            if l == FALSE {
-                continue;
-            }
-            if !is_latch.contains(&informal_aig::var(l)) {
-                continue 'clause;
-            }
-            cube.push(neg(l));
-        }
-        cube.sort_unstable();
-        cube.dedup();
-        if !cube.is_empty() {
-            cands.push(cube);
-        }
-    }
+    let codec = crate::hub::LatchCodec::from_prepared(p);
+    let mut cands: Vec<ic3::Cube> = clauses
+        .iter()
+        .filter_map(|c| codec.decode_clause(c))
+        .collect();
     cands.sort();
     cands.dedup();
     let n = cands.len();

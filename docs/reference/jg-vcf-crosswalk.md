@@ -12,10 +12,11 @@ Quick-reference matrix mapping JasperGold (`jg`), VC Formal (`vcf`), and flavor-
 | `get_version` | Shell Utilities | Return the InFormal version string |
 | `echo` | Shell Utilities | Print arguments separated by spaces to standard output |
 | `session` | Shell Utilities | Dump the complete FPV session state as pretty-printed JSON |
-| `set_lowering` | Environment, Vacuity, Lowering, and Proof Cache | Toggle opt-in SystemVerilog lowering relaxations and strictness overrides |
+| `set_lowering` | Environment, Vacuity, Lowering, and Proof Cache | Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, and async clock progress |
 | `check_assumptions` | Environment, Vacuity, Lowering, and Proof Cache | Check assumption satisfiability, UNSAT conflict cores, 2QBF dead-end trap states, and fairness vacuity |
 | `set_vacuity` | Environment, Vacuity, Lowering, and Proof Cache | Enable or disable automatic environment and precondition vacuity checks |
 | `set_engines` | Proving, Engines, and Reporting | Restrict the proof portfolio to named engines |
+| `set_prove_parallel` | Proving, Engines, and Reporting | Configure bounded concurrent multi-property proving within a task |
 | `set_prove_cache` | Environment, Vacuity, Lowering, and Proof Cache | Enable or disable the content-addressed SHA-256 proof cache |
 | `set_prove_cache_path` | Environment, Vacuity, Lowering, and Proof Cache | Get or set the proof cache directory path |
 | `set_prove_cache_mode` | Environment, Vacuity, Lowering, and Proof Cache | Set proof cache read/write policy |
@@ -33,7 +34,7 @@ Quick-reference matrix mapping JasperGold (`jg`), VC Formal (`vcf`), and flavor-
 | `check_fv_setup` | Debugging, Complexity, and Abstraction | Audit formal setup completeness (clocks, resets, reset-less flops, undriven nets, abstractions) |
 | `report_fv_setup` | Debugging, Complexity, and Abstraction | Alias for `check_fv_setup`: report formal setup audit findings |
 | `get_reset_info` | Debugging, Complexity, and Abstraction | Report declared reset expression, async resets found, and reset-less registers |
-| `abstract` | Debugging, Complexity, and Abstraction | Apply sound over-approximate counter jump abstractions to accelerate deep proofs |
+| `abstract` | Debugging, Complexity, and Abstraction | Apply sound over-approximate counter-jump or memory abstractions to accelerate deep proofs |
 | `report_abstractions` | Debugging, Complexity, and Abstraction | List active formal abstractions and their parameters |
 | `set_abstractions` | Debugging, Complexity, and Abstraction | Clear or disable active formal abstractions |
 | `load_upf` | Formal Apps | Load an IEEE 1801 UPF (or CPF) power intent specification into the session |

@@ -29,6 +29,8 @@ pub struct ShellOpts {
     pub fail_on_cex: bool,
     /// Optional directory where settled property certificates are written.
     pub certificate: Option<PathBuf>,
+    /// Optional bounded parallel multi-property worker cap (`0` = auto, `1` = sequential).
+    pub jobs: Option<usize>,
     /// Whether to isolate in-house engines in child processes.
     pub isolate: bool,
 }
@@ -62,6 +64,9 @@ pub fn run_shell(opts: ShellOpts) -> anyhow::Result<()> {
     loaded.extend(engines::in_house(opts.isolate)?);
     let mut session = informal_fpv::Session::new(loaded, opts.workdir);
     session.certificates = opts.certificate;
+    if let Some(j) = opts.jobs {
+        session.prove_parallel = j;
+    }
     if opts.script.is_none() && opts.commands.is_empty() {
         repl::run(session, flavor, &opts.commands)?;
     } else {

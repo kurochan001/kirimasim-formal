@@ -306,6 +306,19 @@ impl Tracker {
         self.emit(ProgressKind::Update);
     }
 
+    /// Like [`Self::finished`], but updates the slot without emitting a per-row
+    /// console line (used for shared task-level lowering failures already logged once).
+    pub fn finished_silent(&self, slot: usize, status: &Status, engines: &[EngineRun]) {
+        {
+            let mut slots = self.slots.lock().unwrap();
+            let Some(s) = slots.get_mut(slot) else { return };
+            s.p = from_status(&s.p.name, s.p.kind, status);
+            s.p.engines = engines.to_vec();
+            s.since = None;
+        }
+        self.emit(ProgressKind::Update);
+    }
+
     /// Heartbeat: re-report so elapsed and running times advance.
     pub fn tick(&self) {
         self.emit(ProgressKind::Update);

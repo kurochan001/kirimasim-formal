@@ -64,7 +64,8 @@
         "--report-json <PATH>",
         "--junit <PATH>",
         "--fail-on-cex",
-        "--certificate <DIR>"
+        "--certificate <DIR>",
+        "-j, --jobs <N>"
       ],
       "name": "shell"
     },
@@ -719,11 +720,11 @@
     {
       "category": "environment_and_cache",
       "equivalent": "CLI: `informal lower --skip-initial-checks --isunknown-is-false --strict-case-eq`",
-      "example": "set_lowering isunknown_is_false on",
+      "example": "set_lowering blast_max_bits 8192",
       "flavor": "common",
       "ignored_options": [],
       "name": "set_lowering",
-      "notes": "All switches default to `off`. By default known-operand 4-state `===`/`!==` lowers to 2-state `eq`/`neq` while explicit X/Z literal comparisons fail closed unless `isunknown_is_false` is enabled. Changing a switch invalidates elaboration so the next `elaborate` or `prove` re-lowers.",
+      "notes": "Boolean relaxation switches default to `off`; `blast_max_bits` defaults to `8192` and `async_progress` defaults to `on`. Changing `blast_max_bits` or `async_progress` keeps Tier-1 compilation warm and invalidates only Tier-2 lowering.",
       "options": [
         {
           "desc": "Omit time-0 checks in `initial` blocks instead of rejecting them",
@@ -740,10 +741,18 @@
         {
           "desc": "Reject all 4-state `===`/`!==` comparisons instead of lowering known-operand comparisons (e.g. `disable iff (rst !== 1'b0)`) in 2-state",
           "flag": "strict_case_eq"
+        },
+        {
+          "desc": "Maximum total memory bits (`depth * width`) eligible for register blasting (default `8192`; `off` disables the bit budget)",
+          "flag": "blast_max_bits <N|off>"
+        },
+        {
+          "desc": "Emit global tick-progress assumption for asynchronous clock groups (`on` by default)",
+          "flag": "async_progress <on|off>"
         }
       ],
-      "summary": "Toggle opt-in SystemVerilog lowering relaxations and strictness overrides",
-      "usage": "set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|strict_case_eq [on|off]]"
+      "summary": "Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, and async clock progress",
+      "usage": "set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|strict_case_eq|async_progress [on|off] | blast_max_bits [N|off]]"
     },
     {
       "category": "environment_and_cache",
@@ -806,6 +815,31 @@
       "options": [],
       "summary": "Restrict the proof portfolio to named engines",
       "usage": "set_engines [engine_name ...]"
+    },
+    {
+      "category": "proving_and_engines",
+      "equivalent": "JG: `set_proofgrid_max_jobs` / CLI: `informal shell --jobs`",
+      "example": "set_prove_parallel 4",
+      "flavor": "common",
+      "ignored_options": [],
+      "name": "set_prove_parallel",
+      "notes": "Call with no arguments to query the current setting. Concurrent workers share one canonical-symbol LemmaHub and preserve deterministic result ordering.",
+      "options": [
+        {
+          "desc": "Prove up to N independent properties concurrently under a shared CPU slot budget",
+          "flag": "N"
+        },
+        {
+          "desc": "Automatically bound concurrent properties to host CPU slots (default)",
+          "flag": "auto"
+        },
+        {
+          "desc": "Alias for `1`: prove properties strictly sequentially",
+          "flag": "off"
+        }
+      ],
+      "summary": "Configure bounded concurrent multi-property proving within a task",
+      "usage": "set_prove_parallel [N|auto|off]"
     },
     {
       "category": "environment_and_cache",
@@ -1507,24 +1541,32 @@
     },
     {
       "category": "debug_and_complexity",
-      "equivalent": "JasperGold `abstract -counter`",
-      "example": "abstract -counter timeout_cnt_q -threshold 1000",
+      "equivalent": "JasperGold `abstract -counter` / `abstract -memory`",
+      "example": "abstract -counter timeout_cnt_q -threshold 1000 -init_value 0",
       "flavor": "common",
       "ignored_options": [],
       "name": "abstract",
-      "notes": "Sound over-approximation: a proof under counter abstraction implies the concrete design holds; spurious CEXs can be refined.",
+      "notes": "Sound over-approximation: a proof under counter or memory abstraction implies the concrete design holds; spurious CEXs can be concretized or refined.",
       "options": [
         {
           "desc": "Counter register signal to abstract",
           "flag": "-counter <sig>"
         },
         {
-          "desc": "Fast-forward jump threshold (`K - 1`)",
+          "desc": "Fast-forward jump threshold (`K - 1` for up-counters, `K + 1` for down-counters)",
           "flag": "-threshold <K>"
         },
         {
-          "desc": "Optional initial/reset value hint",
+          "desc": "Optional starting/reset value scoping the sound jump range",
           "flag": "-init_value <V>"
+        },
+        {
+          "desc": "Memory array state signal to abstract",
+          "flag": "-memory <sig>"
+        },
+        {
+          "desc": "Number of tracked address slots (`0` = pure free-read datapath abstraction, default `1`)",
+          "flag": "-slots <K>"
         },
         {
           "desc": "Apply abstraction to a specific task",
@@ -1539,8 +1581,8 @@
           "flag": "-clear"
         }
       ],
-      "summary": "Apply sound over-approximate counter jump abstractions to accelerate deep proofs",
-      "usage": "abstract -counter <sig> [-threshold K] [-init_value V] [-task T] | abstract -list | abstract -clear"
+      "summary": "Apply sound over-approximate counter-jump or memory abstractions to accelerate deep proofs",
+      "usage": "abstract -counter <sig> [-threshold K] [-init_value V] [-task T] | abstract -memory <sig> [-slots K] | abstract -list | abstract -clear"
     },
     {
       "category": "debug_and_complexity",
@@ -1966,6 +2008,10 @@
           "flag": "-bbox_a <words>"
         },
         {
+          "desc": "Auto-blackbox unpacked arrays/memories at or above `<bits>` total bits (`depth * width`)",
+          "flag": "-bbox_a_bits <bits>"
+        },
+        {
           "desc": "Disable automatic complexity black-boxing",
           "flag": "-disable_auto_bbox"
         },
@@ -1979,7 +2025,7 @@
         }
       ],
       "summary": "Elaborate the analyzed SystemVerilog design with `svlang`",
-      "usage": "elaborate [-top M] [-parameter P V] [-bbox_m {M ...}] [-bbox_i {inst ...}] [-bbox_mul W] [-bbox_a N] [-disable_auto_bbox] [-no_preconditions] [-create_related_covers {precondition witness}]"
+      "usage": "elaborate [-top M] [-parameter P V] [-bbox_m {M ...}] [-bbox_i {inst ...}] [-bbox_mul W] [-bbox_a N] [-bbox_a_bits B] [-disable_auto_bbox] [-no_preconditions] [-create_related_covers {precondition witness}]"
     },
     {
       "category": "design_setup",
@@ -1999,11 +2045,15 @@
           "flag": "-phase <P>"
         },
         {
+          "desc": "Declare an asynchronous CDC clock group driven by an independent free tick input",
+          "flag": "-async / -free"
+        },
+        {
           "desc": "Accepted for compatibility (both edges handled by netlist)",
           "flag": "-both_edges"
         },
         {
-          "desc": "Clear declared clocks",
+          "desc": "Clear declared clocks and asynchronous clock groups",
           "flag": "-clear"
         },
         {
@@ -2016,7 +2066,7 @@
         }
       ],
       "summary": "Declare primary or derived design clocks (or forward Tcl's built-in `clock`)",
-      "usage": "clock <sig> [-factor N] [-phase P] [-both_edges] | clock -clear | clock -none | clock -infer"
+      "usage": "clock <sig> [-factor N] [-phase P] [-both_edges] | clock -async <sig ...> | clock -clear | clock -none | clock -infer"
     },
     {
       "category": "design_setup",
@@ -2865,7 +2915,7 @@
       "notes": "",
       "options": [
         {
-          "desc": "Clock period (used for relative clock ratios)",
+          "desc": "Positive clock period (normalized into exact relative integer clock factors across declared clocks)",
           "flag": "-period <N>"
         },
         {

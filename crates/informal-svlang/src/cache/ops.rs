@@ -145,10 +145,13 @@ pub fn design_from_compiled(compiled: &CompiledDesign, req: &Request) -> Design 
             black_box_modules: stub_modules,
             black_box_instances: Vec::new(),
             blast_memories_up_to: None,
+            blast_memories_max_bits: None,
+            blast_memories_exclude: Vec::new(),
             skip_initial_checks: req.skip_initial_checks || req.verify_initial_checks,
             isunknown_is_false: req.isunknown_is_false,
             bbox_mul_width: req.bbox_mul_width,
             bbox_array_words: req.bbox_array_words,
+            bbox_array_bits: req.bbox_array_bits,
         };
         let outcome = compiled.lower_netlist_cached(&key);
         match outcome.as_ref() {
@@ -246,9 +249,12 @@ pub fn lower_from_compiled_cancel(
             .iter()
             .filter(|d| d.severity == "error")
             .map(|d| match &d.file {
-                Some(file) if !file.is_empty() => {
-                    format!("{file}:{}: {}", d.line.unwrap_or(0), d.message)
-                }
+                Some(file) if !file.is_empty() => match d.column {
+                    Some(col) if col > 0 => {
+                        format!("{file}:{}:{col}: {}", d.line.unwrap_or(0), d.message)
+                    }
+                    _ => format!("{file}:{}: {}", d.line.unwrap_or(0), d.message),
+                },
                 _ => d.message.clone(),
             })
             .collect();
@@ -259,6 +265,9 @@ pub fn lower_from_compiled_cancel(
         });
     }
 
+    let mut blast_memories_exclude = req.blast_exclude.clone();
+    blast_memories_exclude.sort();
+    blast_memories_exclude.dedup();
     let key = LowerKey {
         top: req
             .top
@@ -268,10 +277,13 @@ pub fn lower_from_compiled_cancel(
         black_box_modules: req.black_box_modules.clone(),
         black_box_instances: req.black_box_instances.clone(),
         blast_memories_up_to: Some(crate::BLAST_WORDS),
+        blast_memories_max_bits: req.blast_max_bits,
+        blast_memories_exclude,
         skip_initial_checks: req.skip_initial_checks || req.verify_initial_checks,
         isunknown_is_false: req.isunknown_is_false,
         bbox_mul_width: req.bbox_mul_width,
         bbox_array_words: req.bbox_array_words,
+        bbox_array_bits: req.bbox_array_bits,
     };
     let outcome = compiled.lower_netlist_cached(&key);
     if cancelled() {
@@ -295,10 +307,15 @@ pub fn lower_from_compiled_cancel(
         LowerOutcome::Error(ds) => return fail(ds.iter().map(crate::show).collect()),
     };
 
+    let has_async = !req.async_clock_groups.is_empty();
     let reset = u32::from(req.reset.is_some());
+    // When `FreeAsync` clock groups are active, `sv-btor2` gates every clock
+    // domain (including deterministic waves via `det_tick`) with free tick inputs,
+    // so skipping the first `N` clock edges could mask post-reset edges whenever
+    // the solver leaves a clock idle during reset. Never skip edges in FreeAsync.
     let initial_timing = ModelTiming {
         reset_steps: reset,
-        skip_cycles: reset,
+        skip_cycles: if has_async { 0 } else { reset },
         clock_skips: &[],
     };
     let mut built = crate::model_cancel(
@@ -309,23 +326,35 @@ pub fn lower_from_compiled_cancel(
         &initial_timing,
         cancel,
     );
-    if matches!(&built, Ok((m, _)) if m.steps_per_cycle > 1) && req.reset.is_some() {
-        let tick_timing = ModelTiming {
-            reset_steps: req.tick.steps,
-            skip_cycles: req.tick.cycles,
-            clock_skips: &req.tick.by_clock,
-        };
-        built = crate::model_cancel(
-            req,
-            &compiled.compilation,
-            &compiled.elaborated.design,
-            base,
-            &tick_timing,
-            cancel,
-        );
+    if let Ok((ref m, _, fp_reset_steps)) = built {
+        if !has_async && req.reset.is_some() {
+            let full_period = m.notes.iter().any(|n| n.contains("full-period stepping"));
+            let relower_steps = if full_period {
+                fp_reset_steps
+            } else if m.steps_per_cycle > 1 {
+                Some(req.tick.steps)
+            } else {
+                None
+            };
+            if let Some(reset_steps) = relower_steps {
+                let tick_timing = ModelTiming {
+                    reset_steps,
+                    skip_cycles: req.tick.cycles,
+                    clock_skips: &req.tick.by_clock,
+                };
+                built = crate::model_cancel(
+                    req,
+                    &compiled.compilation,
+                    &compiled.elaborated.design,
+                    base,
+                    &tick_timing,
+                    cancel,
+                );
+            }
+        }
     }
     match built {
-        Ok((m, properties)) => {
+        Ok((m, properties, _)) => {
             let mut notes: Vec<String> = m
                 .notes
                 .into_iter()

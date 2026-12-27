@@ -199,6 +199,51 @@ pub(super) fn set_prove_orchestration(s: &mut Session, a: &[String]) -> Result<V
     }
 }
 
+pub(super) fn set_prove_parallel(s: &mut Session, a: &[String]) -> Result<Value, String> {
+    match a.len() {
+        1 => {
+            let cur = if s.prove_parallel == 0 {
+                "auto".to_string()
+            } else {
+                s.prove_parallel.to_string()
+            };
+            Ok(cur.into())
+        }
+        2 => {
+            let raw = a[1].trim().to_ascii_lowercase();
+            s.prove_parallel = if matches!(raw.as_str(), "auto" | "0") {
+                0
+            } else if matches!(raw.as_str(), "off" | "seq" | "sequential") {
+                1
+            } else {
+                raw.parse::<usize>()
+                    .ok()
+                    .filter(|&n| n >= 1)
+                    .ok_or_else(|| {
+                        format!(
+                        "set_prove_parallel: positive integer or `auto`/`off` expected, not `{}`",
+                        a[1]
+                    )
+                    })?
+            };
+            Ok(().into())
+        }
+        _ => Err("set_prove_parallel: expected at most 1 argument".into()),
+    }
+}
+
+pub(super) fn set_proofgrid_jobs(s: &mut Session, a: &[String]) -> Result<Value, String> {
+    if let Some(raw) = a.get(1) {
+        let trimmed = raw.trim().to_ascii_lowercase();
+        if matches!(trimmed.as_str(), "auto" | "0") {
+            s.prove_parallel = 0;
+        } else if let Ok(n) = trimmed.parse::<usize>() {
+            s.prove_parallel = n.max(1);
+        }
+    }
+    Ok(().into())
+}
+
 pub(super) fn set_max_trace_length(s: &mut Session, a: &[String]) -> Result<Value, String> {
     match a.len() {
         1 => Ok(s

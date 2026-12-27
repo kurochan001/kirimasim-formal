@@ -73,10 +73,11 @@ impl Session {
                 })
                 .collect()
         } else {
+            let mut seen = std::collections::HashSet::with_capacity(which.len());
             which
                 .iter()
                 .copied()
-                .filter(|&i| self.props[i].kind != Kind::Assume)
+                .filter(|&i| self.props[i].kind != Kind::Assume && seen.insert(i))
                 .collect()
         };
         if targets.is_empty() {
@@ -233,6 +234,15 @@ impl Session {
             self.mark_stopped(targets, tracker, base);
             return true;
         }
+        if let Some(t) = self.tasks.iter_mut().find(|t| t.name == task) {
+            match &lowered {
+                Ok(_) => t.task_error = None,
+                Err(err) => t.task_error = Some(err.clone()),
+            }
+        }
+        if let Err(err) = &lowered {
+            self.log(&format!("lowering failed for task `{task}`: {err}"));
+        }
         let mut environment = None;
         if let Ok((btor, _)) = &lowered {
             let assumes = self
@@ -359,19 +369,13 @@ impl Session {
 
     /// Run the portfolio on one property's model. With a tracker, engine
     /// progress (k-bound) is forwarded to it for `slot`. A CEX or cover
-    /// also gets its trace written (the path is returned with the status),
-    /// and every engine's run is returned for the proof profiler.
+    /// lazily materializes its full-design trace model and writes VCD/FST.
     pub(super) fn check_one_with(
-        &mut self,
+        &self,
         i: usize,
         model: &Path,
         opts: CheckOneOpts<'_>,
-    ) -> (
-        Status,
-        Option<String>,
-        Vec<EngineRun>,
-        Option<crate::stats::ProofStats>,
-    ) {
+    ) -> CheckOneOutcome {
         let CheckOneOpts {
             engines,
             tracker,
@@ -379,8 +383,9 @@ impl Session {
             timeout,
             allow_bounded_promote,
             lemma_hub,
+            lazy_trace,
+            max_slots_override,
         } = opts;
-        self.props[i].certificate = None;
         let kind = self.props[i].kind;
         let text = std::fs::read_to_string(model).unwrap_or_default();
         let has = |op: &str| {
@@ -398,7 +403,6 @@ impl Session {
             timeout,
         );
         if bads == 0 {
-            // The front end folded the check to a constant true.
             let status = match kind {
                 Kind::Cover => Status::Unreachable {
                     engine: "elaboration".into(),
@@ -409,7 +413,7 @@ impl Session {
                     ms: 0,
                 },
             };
-            return (status, None, Vec::new(), None);
+            return CheckOneOutcome::simple(status);
         }
         if let Some(bound) = self.props[i].bound.or(self.prove_bound) {
             let bmc_eng: Arc<dyn Engine> = Arc::new(informal_bmc::Bmc {
@@ -470,6 +474,9 @@ impl Session {
             let mut trace = None;
             let mut fallback_cert = None;
             if let Status::Cex { depth, .. } | Status::Covered { depth, .. } = &mut status {
+                if let Some(lt) = &lazy_trace {
+                    lt.materialize(model);
+                }
                 let witness = o.winner.as_ref().and_then(|w| w.witness.as_deref());
                 if let Ok((path, d, cert)) =
                     self.write_trace_with_cert(&self.props[i].name, model, witness, *depth)
@@ -484,7 +491,6 @@ impl Session {
                 .as_ref()
                 .and_then(|w| w.certificate.clone())
                 .or(fallback_cert);
-            self.props[i].certificate = winner_cert_owned.clone();
             let stats = crate::stats::ProofStats::of_run(
                 &status,
                 &o.profile,
@@ -492,18 +498,55 @@ impl Session {
                 winner_cert_owned.as_ref(),
                 usage,
             );
-            return (status, trace, o.profile, Some(stats));
+            return CheckOneOutcome {
+                status,
+                trace,
+                runs: o.profile,
+                stats: Some(stats),
+                certificate: winner_cert_owned,
+            };
         }
-        let cache_ctx = if self.prove_cache && self.certificates.is_none() {
+        let cache_ctx = if self.prove_cache {
             let dir = self
                 .prove_cache_dir
                 .clone()
                 .unwrap_or_else(|| self.workdir.join("prove_cache"));
             let key = crate::cache::cache_key(kind, &text);
             if self.prove_cache_mode.can_read() {
-                if let Some((cached_status, cached_stats)) = crate::cache::lookup(&dir, &key, kind)
+                if let Some((cached_status, mut cached_stats, cached_cert)) =
+                    crate::cache::lookup_with_cert(&dir, &key, kind, Some(&text))
                 {
-                    return (cached_status, None, Vec::new(), Some(cached_stats));
+                    if let Some(cert_dir) = &self.certificates {
+                        if let Some(ref cert) = cached_cert {
+                            let eng = cached_stats.engine.as_deref().unwrap_or("cache");
+                            if let Ok(Some(s)) = informal_bmc::certificate::write_if_certifiable(
+                                cert_dir,
+                                model,
+                                eng,
+                                &Verdict::Safe,
+                                Some(cert),
+                            ) {
+                                self.log(&format!("{}: {}", self.props[i].name, s.line()));
+                                cached_stats.certificate = Some(s.line());
+                                return CheckOneOutcome {
+                                    status: cached_status,
+                                    trace: None,
+                                    runs: Vec::new(),
+                                    stats: Some(cached_stats),
+                                    certificate: cached_cert,
+                                };
+                            }
+                        }
+                        // Fail closed: no verifiable witness file written from cache; re-prove.
+                    } else {
+                        return CheckOneOutcome {
+                            status: cached_status,
+                            trace: None,
+                            runs: Vec::new(),
+                            stats: Some(cached_stats),
+                            certificate: cached_cert,
+                        };
+                    }
                 }
             }
             Some((dir, key))
@@ -518,13 +561,19 @@ impl Session {
             max_depth: self.max_trace_length,
         };
         let stop = Some(self.stop.as_ref());
-        let cfg = plan.config.with_require_cert(self.certificates.is_some());
+        let mut cfg = plan.config.with_require_cert(self.certificates.is_some());
+        if let Some(slots) = max_slots_override {
+            cfg.max_slots = if cfg.max_slots == 0 {
+                slots
+            } else {
+                cfg.max_slots.min(slots)
+            };
+        }
         let before = crate::stats::Usage::now();
         let o = match tracker {
             None => portfolio::run_scheduled(&plan.schedule, &req, None, stop, lemma_hub, cfg),
             Some((t, slot)) => std::thread::scope(|sc| {
                 let (tx, rx) = mpsc::channel::<Progress>();
-                // Ends when the portfolio returns and drops the last sender.
                 sc.spawn(move || {
                     for p in rx {
                         match p.output {
@@ -548,8 +597,6 @@ impl Session {
         let verdict = portfolio::verdict(&o);
         if let (Some(dir), Some(w), true) = (&self.certificates, &o.winner, verdict.is_definitive())
         {
-            // A cover's trace and an unreachable cover's proof are
-            // certificates like an assertion's.
             let cert = w.certificate.as_ref();
             match informal_bmc::certificate::write(dir, model, &w.engine, &verdict, cert) {
                 Ok(s) => {
@@ -565,7 +612,7 @@ impl Session {
                 }
             }
         }
-        let status = match (verdict, kind) {
+        let mut status = match (verdict, kind) {
             (Verdict::Safe, Kind::Cover) => Status::Unreachable { engine, ms },
             (Verdict::Safe, _) => Status::Proven { engine, ms },
             (Verdict::Unsafe { depth }, Kind::Cover) => Status::Covered { engine, depth, ms },
@@ -596,17 +643,17 @@ impl Session {
             }
             (Verdict::Unknown { reason }, _) => Status::Undetermined { reason },
         };
-        let mut status = status;
         let mut trace = None;
         let mut fallback_cert = None;
         let mut withdrawn = None;
         if let Status::Cex { depth, .. } | Status::Covered { depth, .. } = &mut status {
             if !self.stop.load(Ordering::SeqCst) {
+                if let Some(lt) = &lazy_trace {
+                    lt.materialize(model);
+                }
                 let witness = o.winner.as_ref().and_then(|w| w.witness.as_deref());
                 match self.write_trace_with_cert(&self.props[i].name, model, witness, *depth) {
                     Ok((path, d, cert)) => {
-                        // IC3 and external engines often report no depth; the
-                        // replayed trace has one.
                         depth.get_or_insert(d as u32);
                         trace = Some(path);
                         fallback_cert = cert;
@@ -615,8 +662,6 @@ impl Session {
                 }
             }
         }
-        // A counterexample nothing here can reproduce is not reported: the
-        // replay is the only check an UNSAFE verdict gets.
         if let Some(why) = withdrawn {
             self.log(&format!(
                 "{}: {winner} reported a counterexample that does not replay ({why}); verdict withdrawn",
@@ -626,7 +671,6 @@ impl Session {
                 reason: format!("counterexample did not replay ({winner})"),
             };
         }
-        // The profiler's winner row gets the same depth when it had none.
         let mut runs = o.profile;
         if let Status::Cex {
             depth: Some(d),
@@ -668,13 +712,80 @@ impl Session {
             usage,
         );
         stats.certificate = certificate;
-        self.props[i].certificate = winner_cert_owned;
         if let Some((dir, key)) = cache_ctx {
             if self.prove_cache_mode.can_write() {
-                crate::cache::store(&dir, &key, kind, &status, Some(&stats));
+                crate::cache::store_with_cert(
+                    &dir,
+                    &key,
+                    kind,
+                    &status,
+                    Some(&stats),
+                    Some(&text),
+                    winner_cert_owned.as_ref(),
+                );
             }
         }
-        (status, trace, runs, Some(stats))
+        CheckOneOutcome {
+            status,
+            trace,
+            runs,
+            stats: Some(stats),
+            certificate: winner_cert_owned,
+        }
+    }
+}
+
+/// Deferred generator for `prop_i.trace.btor2`: writes the unpruned target model
+/// with `; informal-trace-outputs` only when a `Cex` or `Covered` witness needs it.
+#[derive(Clone)]
+pub(super) struct LazyTrace<'a> {
+    pub full_btor: &'a str,
+    pub keep: String,
+    pub self_helpers: Vec<String>,
+}
+
+impl LazyTrace<'_> {
+    pub(super) fn materialize(&self, model: &Path) {
+        let mut per_trace = super::only_target(self.full_btor, &self.keep);
+        if !self.self_helpers.is_empty() {
+            per_trace = super::drop_assumptions(&per_trace, &self.self_helpers);
+        }
+        // For liveness (`justice`) properties, `l2s` checks loop closure over
+        // every `state` in the model. Prune non-COI states while keeping
+        // combinational trace outputs over COI states so the lasso replays
+        // faithfully against the exact state space proved on `prop_i.btor2`.
+        let is_liveness = per_trace
+            .lines()
+            .any(|l| l.split_whitespace().nth(1) == Some("justice"));
+        let out_text = if is_liveness {
+            informal_ir::parse(&per_trace)
+                .map(|m| informal_ir::print(&informal_ir::prune_coi_with_comb_outputs(&m)))
+                .unwrap_or(per_trace)
+        } else {
+            per_trace
+        };
+        let _ = std::fs::write(super::trace_model(model), out_text);
+    }
+}
+
+/// Result returned by [`Session::check_one_with`] so parallel workers stay read-only on `Session`.
+pub(super) struct CheckOneOutcome {
+    pub status: Status,
+    pub trace: Option<String>,
+    pub runs: Vec<EngineRun>,
+    pub stats: Option<crate::stats::ProofStats>,
+    pub certificate: Option<informal_engine::Certificate>,
+}
+
+impl CheckOneOutcome {
+    pub(super) fn simple(status: Status) -> Self {
+        Self {
+            status,
+            trace: None,
+            runs: Vec::new(),
+            stats: None,
+            certificate: None,
+        }
     }
 }
 
@@ -686,106 +797,10 @@ pub(super) struct CheckOneOpts<'a> {
     pub timeout: Duration,
     pub allow_bounded_promote: bool,
     pub lemma_hub: Option<Arc<LemmaHub>>,
+    pub lazy_trace: Option<LazyTrace<'a>>,
+    pub max_slots_override: Option<usize>,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::progress::{ProveProgress, ProveSink};
-    use crate::stats::ProofStats;
-    use informal_engine::portfolio::RunOutcome;
-    use std::path::PathBuf;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct CaptureSink {
-        events: Mutex<Vec<ProveProgress>>,
-    }
-
-    impl ProveSink for CaptureSink {
-        fn progress(&self, p: &ProveProgress) {
-            self.events.lock().unwrap().push(p.clone());
-        }
-    }
-
-    fn make_session_with_props(names: &[&str]) -> Session {
-        let mut s = Session::new(Vec::new(), PathBuf::from("/tmp/informal_prove_test"));
-        for &name in names {
-            s.add_property(Kind::Assert, Some(name.to_string()), "1'b1")
-                .unwrap();
-            let p = s.props.last_mut().unwrap();
-            p.engines.push(EngineRun {
-                engine: "stale-bmc".to_string(),
-                outcome: RunOutcome::Won,
-                ms: 42,
-                depth: Some(7),
-            });
-            p.stats = Some(ProofStats::default());
-            p.certificate = Some(informal_engine::Certificate::Trace {
-                init: String::new(),
-                inputs: Vec::new(),
-            });
-        }
-        s
-    }
-
-    #[test]
-    fn mark_stopped_notifies_tracker_and_clears_state() {
-        let mut s = make_session_with_props(&["p0", "p1"]);
-        let sink = Arc::new(CaptureSink::default());
-        let tracker = Tracker::start(
-            sink.clone(),
-            [("p0".to_string(), "assert"), ("p1".to_string(), "assert")],
-        );
-
-        s.mark_stopped(&[0, 1], Some(&tracker), 0);
-
-        for p in s.props.iter().take(2) {
-            assert_eq!(
-                p.status,
-                Status::Undetermined {
-                    reason: "stopped".to_string()
-                }
-            );
-            assert!(p.engines.is_empty());
-            assert!(p.stats.is_none());
-            assert!(p.certificate.is_none());
-        }
-        let events = sink.events.lock().unwrap();
-        let last = events.last().unwrap();
-        assert_eq!(last.done, 2);
-        for p in &last.props {
-            assert_eq!(p.status, "undetermined");
-            assert_eq!(p.reason.as_deref(), Some("stopped"));
-            assert!(p.engines.is_empty());
-        }
-    }
-
-    #[test]
-    fn mark_total_timeout_clears_stale_engines_and_stats() {
-        let mut s = make_session_with_props(&["p0", "p1"]);
-        let sink = Arc::new(CaptureSink::default());
-        let tracker = Tracker::start(
-            sink.clone(),
-            [("p0".to_string(), "assert"), ("p1".to_string(), "assert")],
-        );
-
-        s.mark_total_timeout(&[1], Some(&tracker), 1);
-
-        assert_eq!(
-            s.props[1].status,
-            Status::Undetermined {
-                reason: "total time limit".to_string()
-            }
-        );
-        assert!(s.props[1].engines.is_empty());
-        assert!(s.props[1].stats.is_none());
-        assert!(s.props[1].certificate.is_none());
-        let events = sink.events.lock().unwrap();
-        let last = events.last().unwrap();
-        assert_eq!(last.done, 1);
-        assert_eq!(last.props[1].status, "undetermined");
-        assert_eq!(last.props[1].reason.as_deref(), Some("total time limit"));
-        assert!(last.props[1].engines.is_empty());
-    }
-}
+#[path = "prove_tests.rs"]
+mod tests;

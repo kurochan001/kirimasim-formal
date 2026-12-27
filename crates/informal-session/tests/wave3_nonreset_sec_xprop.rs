@@ -717,6 +717,7 @@ endmodule
         .push(informal_session::complexity::CounterAbstraction {
             signal: "cnt".into(),
             threshold: Some(100),
+            init_value: None,
         });
     s.xprop.explicit_targets = vec!["q_out".into(), "cfg_out".into()];
     xprop::prove(&mut s, None, Some(Duration::from_secs(20)))

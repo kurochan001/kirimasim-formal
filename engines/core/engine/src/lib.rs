@@ -33,7 +33,7 @@ pub fn tool_missing(what: &str) {
 }
 
 pub use certificate::Certificate;
-pub use lemma_hub::{CanonicalClause, HubStats, LemmaHub, LemmaScope, SharedLemma};
+pub use lemma_hub::{CanonicalClause, HubStats, LatchKey, LemmaHub, LemmaScope, SharedLemma};
 pub use portfolio::{ScheduleConfig, ScheduledEngine};
 use serde::Serialize;
 use std::path::{Path, PathBuf};

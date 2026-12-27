@@ -126,6 +126,15 @@ pub(in crate::compat) fn get_reset_info(s: &mut Session, a: &[String]) -> Result
     Ok(text.into())
 }
 
+fn parse_u64_arg(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        s.parse::<u64>().ok()
+    }
+}
+
 pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<Value, String> {
     let a = Args::parse(
         a,
@@ -134,7 +143,7 @@ pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<V
             ("-threshold", 1),
             ("-memory", 1),
             ("-slots", 1),
-            ("-init_value", 0),
+            ("-init_value", 1),
             ("-clear", 0),
             ("-list", 0),
         ],
@@ -155,13 +164,12 @@ pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<V
         return Ok(Value::List(list));
     }
     if let Some(sig) = a.val("-memory") {
-        let slots =
-            match a.val("-slots") {
-                Some(v) => v.parse::<usize>().ok().filter(|&k| k >= 1).ok_or_else(|| {
-                    format!("abstract -slots: positive integer expected, not `{v}`")
-                })?,
-                None => 1,
-            };
+        let slots = match a.val("-slots") {
+            Some(v) => v.trim().parse::<usize>().ok().ok_or_else(|| {
+                format!("abstract -slots: non-negative integer expected, not `{v}`")
+            })?,
+            None => 1,
+        };
         let clean = sig.trim().to_string();
         if let Some(existing) = s.memory_abstractions.iter_mut().find(|m| m.signal == clean) {
             existing.tracked_slots = slots;
@@ -177,14 +185,25 @@ pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<V
     let sig = a
         .val("-counter")
         .or_else(|| a.pos.first().map(String::as_str))
-        .ok_or("abstract: expected -counter <signal> [-threshold K], -memory <array> [-slots K], -list, or -clear")?;
-    let threshold =
-        match a.val("-threshold") {
-            Some(v) => Some(v.parse::<u64>().ok().filter(|&k| k >= 1).ok_or_else(|| {
-                format!("abstract -threshold: positive integer expected, not `{v}`")
-            })?),
-            None => None,
-        };
+        .ok_or("abstract: expected -counter <signal> [-threshold K] [-init_value V], -memory <array> [-slots K], -list, or -clear")?;
+    let init_value = match a.val("-init_value") {
+        Some(v) => Some(parse_u64_arg(v).ok_or_else(|| {
+            format!("abstract -init_value: non-negative integer expected, not `{v}`")
+        })?),
+        None => None,
+    };
+    let allow_zero_threshold = init_value.is_some_and(|v| v > 0);
+    let threshold = match a.val("-threshold") {
+        Some(v) => Some(
+            v.parse::<u64>()
+                .ok()
+                .filter(|&k| k >= 1 || allow_zero_threshold)
+                .ok_or_else(|| {
+                    format!("abstract -threshold: positive integer expected, not `{v}`")
+                })?,
+        ),
+        None => None,
+    };
     let clean = sig.trim().to_string();
     if let Some(existing) = s
         .counter_abstractions
@@ -192,11 +211,13 @@ pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<V
         .find(|c| c.signal == clean)
     {
         existing.threshold = threshold;
+        existing.init_value = init_value;
     } else {
         s.counter_abstractions
             .push(crate::complexity::CounterAbstraction {
                 signal: clean.clone(),
                 threshold,
+                init_value,
             });
     }
     Ok(clean.into())

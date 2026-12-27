@@ -109,7 +109,7 @@ pub(super) const DOCS: &[CmdDoc] = &[
         summary: "Declare a design clock signal in VC Formal style",
         usage: "create_clock <sig> [-period N] [-name N] [-initial V]",
         options: &[
-            opt("-period <N>", "Clock period (used for relative clock ratios)"),
+            opt("-period <N>", "Positive clock period (normalized into exact relative integer clock factors across declared clocks)"),
             opt("-name <N>", "Optional clock label"),
         ],
         ignored_options: &["-initial"],

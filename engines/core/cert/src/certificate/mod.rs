@@ -203,6 +203,50 @@ pub fn write(
     verdict: &Verdict,
     cert: Option<&Certificate>,
 ) -> anyhow::Result<Summary> {
+    write_inner(dir, model, engine, verdict, cert, true)
+        .map(|s| s.expect("always writes summary when write_failure_sidecar is true"))
+}
+
+/// Like [`write`], but writes no `<prefix>.cert.json` sidecar and returns
+/// `Ok(None)` whenever a verifiable witness file cannot be produced. Used by
+/// fail-closed proof-cache lookups under parallel proving so failed probes
+/// never leave stale `file: null` sidecars or scan `dir`.
+pub fn write_if_certifiable(
+    dir: &Path,
+    model: &Path,
+    engine: &str,
+    verdict: &Verdict,
+    cert: Option<&Certificate>,
+) -> anyhow::Result<Option<Summary>> {
+    write_inner(dir, model, engine, verdict, cert, false)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("cert");
+    let tmp = parent.join(format!(
+        ".{stem}.tmp.{}.{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("renaming {} to {}", tmp.display(), path.display()));
+    }
+    Ok(())
+}
+
+fn write_inner(
+    dir: &Path,
+    model: &Path,
+    engine: &str,
+    verdict: &Verdict,
+    cert: Option<&Certificate>,
+    write_failure_sidecar: bool,
+) -> anyhow::Result<Option<Summary>> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let name = model
         .file_name()
@@ -227,10 +271,8 @@ pub fn write(
         bit_level_model: None,
         note: None,
     };
-    let put = |file: &str, bytes: &[u8]| -> anyhow::Result<()> {
-        let p = dir.join(file);
-        std::fs::write(&p, bytes).with_context(|| format!("writing {}", p.display()))
-    };
+    let put =
+        |file: &str, bytes: &[u8]| -> anyhow::Result<()> { write_atomic(&dir.join(file), bytes) };
     let outcome: Result<(), String> = (|| {
         let cert = cert.ok_or_else(|| format!("{engine} gives no certificate"))?;
         let g = informal_aig::load(model).map_err(|e| format!("cannot reload the model: {e:#}"))?;
@@ -290,11 +332,14 @@ pub fn write(
         Ok(())
     })();
     if let Err(e) = outcome {
+        if !write_failure_sidecar {
+            return Ok(None);
+        }
         s.note = Some(e);
     }
     let json = serde_json::to_string_pretty(&s)?;
     put(&format!("{prefix}.cert.json"), (json + "\n").as_bytes())?;
-    Ok(s)
+    Ok(Some(s))
 }
 
 /// The start of the file names a model's certificate gets in `dir`: its

@@ -7,32 +7,41 @@ fn codec_round_trips_positive_complemented_and_constant_latches() {
     let mut aig = Aig::new();
     let l0 = aig.latch(informal_aig::Init::Zero);
     let l1 = aig.latch(informal_aig::Init::Zero);
+    let k0 = LatchKey::symbol("cnt", 0);
+    let k1 = LatchKey::symbol("cnt", 1);
+    let k2 = LatchKey::symbol("const_bit", 0);
+    let k3 = LatchKey::symbol("dropped", 0);
     let codec = LatchCodec {
         p_latch_vars: [var(l0), var(l1)].into_iter().collect(),
-        // orig 0 -> l0 (pos), orig 1 -> !l1 (neg), orig 2 -> FALSE, orig 3 -> None
-        rev: [(var(l0), (0, false)), (var(l1), (1, true))]
+        // k0 -> l0 (pos), k1 -> !l1 (neg), k2 -> FALSE, k3 -> absent
+        rev: [
+            (var(l0), (k0.clone(), false)),
+            (var(l1), (k1.clone(), true)),
+        ]
+        .into_iter()
+        .collect(),
+        fwd: [(k0.clone(), l0), (k1.clone(), neg(l1)), (k2.clone(), FALSE)]
             .into_iter()
             .collect(),
-        latch_map: vec![Some(l0), Some(neg(l1)), Some(FALSE), None],
     };
 
-    // Blocked cube `[l0, l1]` means `!(l0 & l1)` = `!orig0 \/ orig1`.
+    // Blocked cube `[l0, l1]` means `!(l0 & l1)` = `!k0 \/ k1`.
     let cube = vec![l0, l1];
     let cl = codec.encode_cube(&cube).unwrap();
-    assert_eq!(cl, vec![(0, true), (1, false)]);
+    assert_eq!(cl, vec![(k0.clone(), true), (k1.clone(), false)]);
     let back = codec.decode_clause(&cl).unwrap();
     assert_eq!(back, cube);
 
-    // Clause mentioning constant FALSE literal (orig 2 positive) drops it cleanly.
-    let with_false = vec![(0, true), (2, false)];
+    // Clause mentioning constant FALSE literal (k2 positive) drops it cleanly.
+    let with_false = vec![(k0.clone(), true), (k2.clone(), false)];
     assert_eq!(codec.decode_clause(&with_false).unwrap(), vec![l0]);
 
-    // Clause mentioning constant TRUE literal (!orig 2) is tautological -> None.
-    let with_true = vec![(0, true), (2, true)];
+    // Clause mentioning constant TRUE literal (!k2) is tautological -> None.
+    let with_true = vec![(k0.clone(), true), (k2, true)];
     assert!(codec.decode_clause(&with_true).is_none());
 
-    // Clause mentioning dropped latch (orig 3) -> None.
-    let with_dropped = vec![(0, true), (3, false)];
+    // Clause mentioning dropped latch (k3 absent from COI) -> None.
+    let with_dropped = vec![(k0, true), (k3, false)];
     assert!(codec.decode_clause(&with_dropped).is_none());
 }
 
@@ -135,6 +144,7 @@ fn ic3_frame_import_opt_in_rejects_false_frame_clauses() {
 
     // Inject two FALSE frame clauses at level 8: blocking Init (0) and step-1 state (1).
     let adv = hub.next_publisher_id();
+    let sym = |b: u32| LatchKey::symbol("cnt", b);
     hub.publish_batch(vec![
         SharedLemma {
             design_hash: p.design_hash,
@@ -143,7 +153,12 @@ fn ic3_frame_import_opt_in_rejects_false_frame_clauses() {
                 level: 8,
                 folded: None,
             },
-            clause: vec![(0, false), (1, false), (2, false), (3, false)],
+            clause: vec![
+                (sym(0), false),
+                (sym(1), false),
+                (sym(2), false),
+                (sym(3), false),
+            ],
             source: "adv".into(),
             publisher_id: adv,
         },
@@ -154,7 +169,12 @@ fn ic3_frame_import_opt_in_rejects_false_frame_clauses() {
                 level: 8,
                 folded: None,
             },
-            clause: vec![(0, true), (1, false), (2, false), (3, false)],
+            clause: vec![
+                (sym(0), true),
+                (sym(1), false),
+                (sym(2), false),
+                (sym(3), false),
+            ],
             source: "adv".into(),
             publisher_id: adv,
         },
@@ -270,4 +290,139 @@ fn expand_shared_30_layer_dag_and_wide_clause_are_strictly_bounded() {
         expand_pure_state_safe_bads(&wide, 64).is_empty(),
         "71-literal negated conjunction must be dropped cleanly by MAX_EXPAND_LITS"
     );
+}
+
+#[test]
+fn symbol_keyed_hub_exchanges_lemmas_across_shifted_coi_latch_indices() {
+    if informal_sat::Cadical::signature().is_none() {
+        return;
+    }
+    // Property 0's COI has `[aux_a (4 bits), cnt (3 bits)]`, so `cnt` is at latch indices 4..7.
+    let prop0 = "\
+1 sort bitvec 4
+2 sort bitvec 3
+3 sort bitvec 1
+4 zero 1
+5 state 1 aux_a
+6 init 1 5 4
+7 input 1 in_a
+8 xor 1 5 7
+9 next 1 5 8
+10 zero 2
+11 one 2
+12 state 2 cnt
+13 init 2 12 10
+14 add 2 12 11
+15 constd 2 5
+16 eq 3 12 15
+17 ite 2 16 10 14
+18 next 2 12 17
+19 constd 2 7
+20 eq 3 12 19
+21 slice 3 5 0 0
+22 and 3 20 21
+23 bad 22
+";
+    // Property 1's COI has `[cnt (3 bits), aux_b (2 bits)]`, so `cnt` is at latch indices 0..3!
+    // Latch indices are completely shifted AND `aux_a` is absent from prop1's COI!
+    let prop1 = "\
+1 sort bitvec 3
+2 sort bitvec 2
+3 sort bitvec 1
+4 zero 1
+5 one 1
+6 state 1 cnt
+7 init 1 6 4
+8 add 1 6 5
+9 constd 1 5
+10 eq 3 6 9
+11 ite 1 10 4 8
+12 next 1 6 11
+13 zero 2
+14 state 2 aux_b
+15 init 2 14 13
+16 input 2 in_b
+17 xor 2 14 16
+18 next 2 14 17
+19 constd 1 6
+20 eq 3 6 19
+21 slice 3 14 0 0
+22 and 3 20 21
+23 bad 22
+";
+    let dir = std::env::temp_dir().join(format!("informal-hub-shift-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p0_path = dir.join("prop0.btor2");
+    let p1_path = dir.join("prop1.btor2");
+    std::fs::write(&p0_path, prop0).unwrap();
+    std::fs::write(&p1_path, prop1).unwrap();
+
+    let hub = Arc::new(LemmaHub::new());
+    let req0 = CheckRequest::new(p0_path, ModelFormat::Btor2, Duration::from_secs(10));
+    let req1 = CheckRequest::new(p1_path, ModelFormat::Btor2, Duration::from_secs(10));
+    let ctx = RunContext::new(Duration::from_secs(10)).with_lemma_hub(hub.clone());
+
+    let prep0 = prepare_ctx_fold(&req0, &ctx, false).unwrap();
+    let prep1 = prepare_ctx_fold(&req1, &ctx, false).unwrap();
+    assert_ne!(
+        prep0.design_hash, prep1.design_hash,
+        "differently pruned COIs must have distinct design_hashes"
+    );
+
+    // Publish standing invariants from prop0:
+    //  - Two true mutually inductive cubes over `cnt` (`!(cnt == 6)`, `!(cnt == 7)`)
+    //  - One cube touching `aux_a[0]` (absent from prop1; must be safely skipped, NOT mis-mapped to cnt[0]!)
+    let codec0 = LatchCodec::from_prepared(&prep0);
+    let cnt_cube0 = |v: u32| -> ic3::Cube {
+        let mut c: Vec<Lit> = (0..3u32)
+            .map(|b| {
+                let l = codec0.fwd[&LatchKey::symbol("cnt", b)];
+                if (v >> b) & 1 == 1 {
+                    l
+                } else {
+                    neg(l)
+                }
+            })
+            .collect();
+        c.sort_unstable();
+        c
+    };
+    let aux_a0 = codec0.fwd[&LatchKey::symbol("aux_a", 0)];
+    let pub0 = HubBridge::new(&prep0, &ctx, "prop0").unwrap();
+    let added = pub0.publish_standing(&[cnt_cube0(6), cnt_cube0(7), vec![aux_a0]]);
+    assert_eq!(added, 3);
+
+    // Receiver on prop1 (where `cnt` sits at latch indices 0..3 instead of 4..7!)
+    // MUST cleanly adopt `!(cnt == 6)` and `!(cnt == 7)` and safely skip `aux_a[0]`.
+    let (_, accepted) = seed_from_hub(&prep1, &ctx, "prop1");
+    assert_eq!(
+        accepted.len(),
+        2,
+        "prop1 must adopt both cnt invariants despite shifted latch indices: {accepted:?}"
+    );
+    let codec1 = LatchCodec::from_prepared(&prep1);
+    let mut want1: Vec<ic3::Cube> = [6u32, 7u32]
+        .into_iter()
+        .map(|v| {
+            let mut c: Vec<Lit> = (0..3u32)
+                .map(|b| {
+                    let l = codec1.fwd[&LatchKey::symbol("cnt", b)];
+                    if (v >> b) & 1 == 1 {
+                        l
+                    } else {
+                        neg(l)
+                    }
+                })
+                .collect();
+            c.sort_unstable();
+            c
+        })
+        .collect();
+    want1.sort();
+    let mut got1 = accepted;
+    got1.sort();
+    assert_eq!(got1, want1);
+    assert_eq!(hub.stats().accepted, 2);
+    assert_eq!(hub.stats().rejected, 0);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -88,6 +88,12 @@ pub struct CacheEntry {
     /// Optional proof evidence summary string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
+    /// Optional serialized verified proof certificate matching `cert_btor_sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<informal_engine::Certificate>,
+    /// Exact SHA-256 of the raw Btor2 model text against which `certificate` was produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_btor_sha256: Option<String>,
 }
 
 /// Computes the cone-of-influence content-addressed SHA-256 hex key for `(kind, btor_model)`.
@@ -125,112 +131,39 @@ fn cache_key_with_namespace(
     btor_model: &str,
 ) -> String {
     use informal_ir::{Entry, Op, Sort};
-    use std::collections::{HashMap, HashSet};
 
     let (engine_part, _) = informal_svlang::split_trace(btor_model);
     let Ok(m) = informal_ir::parse(engine_part) else {
         return sha256_hex(format!("{raw_header}\n{label}\n{engine_part}").as_bytes());
     };
 
-    let mut state_updates: HashMap<u32, Vec<u32>> = HashMap::new();
-    let mut todo: Vec<u32> = Vec::new();
-    for l in m.lines() {
-        match l.op {
-            Op::Init | Op::Next => {
-                if let Some(&st) = l.args.first() {
-                    state_updates
-                        .entry(st.unsigned_abs() as u32)
-                        .or_default()
-                        .push(l.id);
-                }
-            }
-            Op::Bad | Op::Justice | Op::Constraint | Op::Fair => {
-                todo.push(l.id);
-            }
-            _ => {}
-        }
-    }
-
-    let mut reached: HashSet<u32> = HashSet::new();
-    let mut sort_todo: Vec<u32> = Vec::new();
-    while let Some(id) = todo.pop() {
-        if !reached.insert(id) {
-            continue;
-        }
-        let Some(l) = m.line(id) else { continue };
-        if let Some(sid) = l.sort {
-            sort_todo.push(sid);
-        }
-        for &a in &l.args {
-            let aid = a.unsigned_abs() as u32;
-            if !reached.contains(&aid) {
-                todo.push(aid);
-            }
-        }
-        if l.op == Op::State {
-            if let Some(upds) = state_updates.get(&id) {
-                for &uid in upds {
-                    if !reached.contains(&uid) {
-                        todo.push(uid);
-                    }
-                }
-            }
-        }
-    }
-    while let Some(sid) = sort_todo.pop() {
-        if !reached.insert(sid) {
-            continue;
-        }
-        if let Some(Sort::Array { index, element }) = m.sort(sid) {
-            sort_todo.push(index);
-            sort_todo.push(element);
-        }
-    }
-
-    let mut remap: HashMap<u32, u32> = HashMap::with_capacity(reached.len());
-    let mut canonical = String::with_capacity(reached.len() * 24 + 48);
+    let pruned = informal_ir::prune_coi(&m);
+    let mut canonical = String::with_capacity(pruned.entries().len() * 24 + 48);
     canonical.push_str(canonical_header);
     canonical.push('\n');
     canonical.push_str(label);
     canonical.push('\n');
 
-    let map_signed = |a: i64, remap: &HashMap<u32, u32>| -> i64 {
-        let m = remap.get(&(a.unsigned_abs() as u32)).copied().unwrap_or(0) as i64;
-        if a < 0 {
-            -m
-        } else {
-            m
-        }
-    };
-
-    for entry in m.entries() {
+    for entry in pruned.entries() {
         match entry {
-            Entry::Sort { id, sort, .. } if reached.contains(id) => {
-                let nid = (remap.len() as u32) + 1;
-                remap.insert(*id, nid);
-                match sort {
-                    Sort::BitVec(w) => {
-                        let _ = writeln!(canonical, "{nid} sort bitvec {w}");
-                    }
-                    Sort::Array { index, element } => {
-                        let ix = remap.get(index).copied().unwrap_or(0);
-                        let el = remap.get(element).copied().unwrap_or(0);
-                        let _ = writeln!(canonical, "{nid} sort array {ix} {el}");
-                    }
+            Entry::Sort { id, sort, .. } => match sort {
+                Sort::BitVec(w) => {
+                    let _ = writeln!(canonical, "{id} sort bitvec {w}");
                 }
-            }
-            Entry::Line(l) if reached.contains(&l.id) => {
-                let nid = (remap.len() as u32) + 1;
-                remap.insert(l.id, nid);
-                let _ = write!(canonical, "{nid} {}", l.op.name());
+                Sort::Array { index, element } => {
+                    let _ = writeln!(canonical, "{id} sort array {index} {element}");
+                }
+            },
+            Entry::Line(l) => {
+                let _ = write!(canonical, "{} {}", l.id, l.op.name());
                 if let Some(sid) = l.sort {
-                    let _ = write!(canonical, " {}", remap.get(&sid).copied().unwrap_or(0));
+                    let _ = write!(canonical, " {sid}");
                 }
                 if l.op == Op::Justice {
                     let _ = write!(canonical, " {}", l.args.len());
                 }
                 for &a in &l.args {
-                    let _ = write!(canonical, " {}", map_signed(a, &remap));
+                    let _ = write!(canonical, " {a}");
                 }
                 for n in &l.nums {
                     let _ = write!(canonical, " {n}");
@@ -242,7 +175,6 @@ fn cache_key_with_namespace(
                 }
                 canonical.push('\n');
             }
-            _ => {}
         }
     }
     sha256_hex(canonical.as_bytes())
@@ -250,6 +182,22 @@ fn cache_key_with_namespace(
 
 /// Looks up a cached FPV property proof in `dir` for content hash `key`.
 pub fn lookup(dir: &Path, key: &str, kind: Kind) -> Option<(Status, ProofStats)> {
+    lookup_with_cert(dir, key, kind, None).map(|(s, st, _)| (s, st))
+}
+
+/// Looks up a cached FPV property proof in `dir` for content hash `key`, also
+/// returning any stored [`informal_engine::Certificate`] when `raw_btor` matches
+/// the exact Btor2 model hash the certificate was generated against.
+///
+/// When `raw_btor` is `Some(text)` and `require_cert` is checked by the caller,
+/// a cached certificate is returned ONLY if `entry.cert_btor_sha256` matches
+/// `sha256_hex(split_trace(text).0.as_bytes())` (fail-closed).
+pub fn lookup_with_cert(
+    dir: &Path,
+    key: &str,
+    kind: Kind,
+    raw_btor: Option<&str>,
+) -> Option<(Status, ProofStats, Option<informal_engine::Certificate>)> {
     let path = entry_path(dir, key);
     let raw = std::fs::read_to_string(path).ok()?;
     let entry: CacheEntry = serde_json::from_str(&raw).ok()?;
@@ -275,6 +223,20 @@ pub fn lookup(dir: &Path, key: &str, kind: Kind) -> Option<(Status, ProofStats)>
         Some("bound") => Some("bound"),
         _ => None,
     };
+    let cert = match (raw_btor, entry.certificate, entry.cert_btor_sha256) {
+        (Some(btor), Some(c), Some(saved_hash)) => {
+            let (engine_part, _) = informal_svlang::split_trace(btor);
+            if saved_hash == sha256_hex(engine_part.as_bytes())
+                && !matches!(c, informal_engine::Certificate::Trace { .. })
+                && c.is_externally_certifiable()
+            {
+                Some(c)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
     let stats = ProofStats {
         engine: Some(cached_engine),
         wall_ms: 0,
@@ -287,11 +249,27 @@ pub fn lookup(dir: &Path, key: &str, kind: Kind) -> Option<(Status, ProofStats)>
         evidence: entry.evidence,
         certificate: None,
     };
-    Some((status, stats))
+    Some((status, stats, cert))
 }
 
 /// Stores a definitive FPV property proof in `dir` under content hash `key`.
 pub fn store(dir: &Path, key: &str, kind: Kind, status: &Status, stats: Option<&ProofStats>) {
+    store_with_cert(dir, key, kind, status, stats, None, None);
+}
+
+/// Stores a definitive FPV property proof in `dir` under content hash `key`,
+/// optionally persisting a verified [`informal_engine::Certificate`] tied to
+/// the exact SHA-256 of `raw_btor` so subsequent `--certificate` runs can hit
+/// the cache and re-emit externally checkable certificates safely.
+pub fn store_with_cert(
+    dir: &Path,
+    key: &str,
+    kind: Kind,
+    status: &Status,
+    stats: Option<&ProofStats>,
+    raw_btor: Option<&str>,
+    cert: Option<&informal_engine::Certificate>,
+) {
     let (status_word, engine, ms) = match (status, kind) {
         (Status::Proven { engine, ms }, Kind::Assert) => ("proven", engine.as_str(), *ms),
         (Status::Unreachable { engine, ms }, Kind::Cover) => ("unreachable", engine.as_str(), *ms),
@@ -300,6 +278,16 @@ pub fn store(dir: &Path, key: &str, kind: Kind, status: &Status, stats: Option<&
     if engine.starts_with("cache(") || engine == "elaboration" {
         return;
     }
+    let (certificate, cert_btor_sha256) = match (raw_btor, cert) {
+        (Some(btor), Some(c))
+            if !matches!(c, informal_engine::Certificate::Trace { .. })
+                && c.is_externally_certifiable() =>
+        {
+            let (engine_part, _) = informal_svlang::split_trace(btor);
+            (Some(c.clone()), Some(sha256_hex(engine_part.as_bytes())))
+        }
+        _ => (None, None),
+    };
     let entry = CacheEntry {
         version: 1,
         kind: kind.label().to_string(),
@@ -310,6 +298,8 @@ pub fn store(dir: &Path, key: &str, kind: Kind, status: &Status, stats: Option<&
         depth_kind: stats.and_then(|s| s.depth_kind.map(String::from)),
         invariant_clauses: stats.and_then(|s| s.invariant_clauses),
         evidence: stats.and_then(|s| s.evidence.clone()),
+        certificate,
+        cert_btor_sha256,
     };
     write_entry_atomic(dir, key, &entry);
 }
@@ -347,6 +337,8 @@ pub fn store_app(dir: &Path, key: &str, tag: &str, engine: &str, wall_ms: u64) {
         depth_kind: None,
         invariant_clauses: None,
         evidence: None,
+        certificate: None,
+        cert_btor_sha256: None,
     };
     write_entry_atomic(dir, key, &entry);
 }
@@ -468,5 +460,41 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn lookup_with_cert_rejects_trace_certificate_on_proven_entry() {
+        let dir = std::env::temp_dir().join(format!(
+            "informal-cache-trace-reject-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let btor = "1 sort bitvec 1\n2 zero 1\n3 bad 2 p\n";
+        let key = cache_key(Kind::Assert, btor);
+        let tampered = CacheEntry {
+            version: 1,
+            kind: Kind::Assert.label().to_string(),
+            status: "proven".to_string(),
+            engine: "informal-ic3".to_string(),
+            orig_wall_ms: 1,
+            depth: None,
+            depth_kind: None,
+            invariant_clauses: None,
+            evidence: None,
+            certificate: Some(informal_engine::Certificate::Trace {
+                init: String::new(),
+                inputs: vec![String::new()],
+            }),
+            cert_btor_sha256: Some(sha256_hex(btor.as_bytes())),
+        };
+        write_entry_atomic(&dir, &key, &tampered);
+
+        let (_status, _stats, cert) = lookup_with_cert(&dir, &key, Kind::Assert, Some(btor))
+            .expect("cache entry should parse");
+        assert!(
+            cert.is_none(),
+            "lookup_with_cert must reject Certificate::Trace on a proven cache entry"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

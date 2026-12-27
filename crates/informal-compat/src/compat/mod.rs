@@ -281,6 +281,7 @@ const COMMON: &[(&str, Body)] = &[
     ("check_assumptions", tasks::check_assumptions),
     ("set_vacuity", tasks::set_vacuity),
     ("set_engines", props::set_engines),
+    ("set_prove_parallel", prove_cmd::set_prove_parallel),
     ("set_prove_cache", tasks::set_prove_cache),
     ("set_prove_cache_path", tasks::set_prove_cache_path),
     ("set_prove_cache_mode", tasks::set_prove_cache_mode),
@@ -355,8 +356,11 @@ const JG: &[(&str, Body)] = &[
     ("set_proofgrid_per_engine_max_local_jobs", |_, _| {
         Ok(().into())
     }),
-    ("set_proofgrid_max_local_jobs", |_, _| Ok(().into())),
-    ("set_proofgrid_max_jobs", |_, _| Ok(().into())),
+    (
+        "set_proofgrid_max_local_jobs",
+        prove_cmd::set_proofgrid_jobs,
+    ),
+    ("set_proofgrid_max_jobs", prove_cmd::set_proofgrid_jobs),
     ("set_proofgrid_mode", |_, _| Ok(().into())),
     ("set_max_trace_length", prove_cmd::set_max_trace_length),
 ];

@@ -149,6 +149,17 @@ impl SessionSnapshot {
         for [name, kind, status, engine, detail] in self.report_rows_of(task) {
             s += &format!("{name:<28} {kind:<7} {status:<13} {engine:<10} {detail}\n");
         }
+        for t in self
+            .tasks
+            .iter()
+            .filter(|t| task.is_none_or(|want| t.name == want))
+        {
+            if let Some(err) = &t.task_error {
+                if err.contains('\n') {
+                    s += &format!("\ntask error ({}):\n{err}\n", t.name);
+                }
+            }
+        }
         s
     }
 

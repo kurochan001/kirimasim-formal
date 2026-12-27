@@ -16,7 +16,10 @@
 mod backpressure;
 mod elaborate;
 mod orchestrate;
+mod orchestrate_multi;
+mod orchestrate_passes;
 mod prove;
+mod prove_abs;
 mod tasks;
 mod types;
 mod vacuity_env;

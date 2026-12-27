@@ -18,6 +18,7 @@ pub mod ic3_engine;
 pub mod invariant;
 pub mod kind;
 pub mod mine;
+pub mod multi_bmc;
 pub mod prep;
 pub mod scorr;
 pub mod store;
@@ -27,8 +28,17 @@ pub mod verify;
 use informal_engine::{Effort, Engine};
 use std::sync::Arc;
 
-pub use bmc::{format_named_witness, Bmc};
-pub use hub::{publish_certified_to_hub, seed_from_hub, HubBridge, LatchCodec};
+pub use bmc::{
+    check_multi_bad, check_multi_bad_model, format_named_witness, replay_target, Bmc, MultiBadHit,
+    MultiBadOutcome,
+};
+pub use hub::{
+    publish_certified_to_hub, seed_from_hub, seed_raw_aig_from_hub, HubBridge, LatchCodec,
+};
+pub use ic3::{
+    check_multi_ic3_model, BadTarget, BadTargetStatus, MultiIc3Event, MultiIc3ModelOutcome,
+    MultiIc3Outcome, MultiIc3Settled,
+};
 pub use ic3_engine::{Ic3Engine, Ic3Mt};
 pub use informal_aig::load as load_aig;
 pub use kind::{KInduction, KindIc3};

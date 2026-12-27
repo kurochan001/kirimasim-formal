@@ -540,11 +540,13 @@ pub struct Request {
     /// blocks at cycle 0 (`set_lowering verify_initial_checks on`) by gating
     /// them with a time-0 one-shot state (`init=1, next=0`).
     pub verify_initial_checks: bool,
-    /// Lower `$isunknown(x)` as 0, since the model has no unknown value;
-    /// it is otherwise not supported. A check such as `assert
-    /// (!$isunknown(x))` then always holds and says nothing about the
-    /// design. Off unless the user asks.
+    /// Lower `$isunknown(x)` as 0 everywhere (including RTL datapath), since
+    /// the model has no unknown value; off unless the user asks.
     pub isunknown_is_false: bool,
+    /// When `true` (`set_lowering strict_isunknown on`), reject all 4-state
+    /// `$isunknown(x)` calls in 2-state formal models, including those inside
+    /// SVA assertions, assumptions, and covers.
+    pub strict_isunknown: bool,
     /// When `true` (`set_lowering strict_case_eq on`), reject all 4-state
     /// `===`/`!==` comparisons instead of lowering known-operand comparisons
     /// (such as `disable iff (rst !== 1'b0)`) to 2-state `eq`/`neq`.
@@ -625,6 +627,7 @@ impl Default for Request {
             skip_initial_checks: false,
             verify_initial_checks: false,
             isunknown_is_false: false,
+            strict_isunknown: false,
             strict_case_eq: false,
             x_is_zero: false,
             precondition_covers: false,
@@ -641,6 +644,23 @@ impl Default for Request {
             toggle_covers: false,
             tristate_contention_checks: false,
             tristate_floating_checks: false,
+        }
+    }
+}
+
+impl Request {
+    /// Effective `$isunknown(...)` lowering mode for 2-state formal models:
+    /// - `strict_isunknown == true` -> [`svlang::netlist::IsUnknownMode::Reject`]
+    /// - `isunknown_is_false == true` -> [`svlang::netlist::IsUnknownMode::AlwaysFalse`]
+    /// - default -> [`svlang::netlist::IsUnknownMode::SvaTwoStateKnown`]
+    #[must_use]
+    pub const fn isunknown_mode(&self) -> svlang::netlist::IsUnknownMode {
+        if self.strict_isunknown {
+            svlang::netlist::IsUnknownMode::Reject
+        } else if self.isunknown_is_false {
+            svlang::netlist::IsUnknownMode::AlwaysFalse
+        } else {
+            svlang::netlist::IsUnknownMode::SvaTwoStateKnown
         }
     }
 }

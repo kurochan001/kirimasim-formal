@@ -149,6 +149,7 @@ pub fn design_from_compiled(compiled: &CompiledDesign, req: &Request) -> Design 
             blast_memories_exclude: Vec::new(),
             skip_initial_checks: req.skip_initial_checks || req.verify_initial_checks,
             isunknown_is_false: req.isunknown_is_false,
+            isunknown_mode: req.isunknown_mode(),
             bbox_mul_width: req.bbox_mul_width,
             bbox_array_words: req.bbox_array_words,
             bbox_array_bits: req.bbox_array_bits,
@@ -158,7 +159,11 @@ pub fn design_from_compiled(compiled: &CompiledDesign, req: &Request) -> Design 
             LowerOutcome::Lowered(nl_ref) => {
                 let mut nl = nl_ref.clone();
                 stats = Some(crate::design_stats(&nl));
-                let prop_opts = property_options(0, &[], false, false);
+                let mut prop_opts = property_options(0, &[], false, false);
+                let unk_mode = req.isunknown_mode();
+                prop_opts.isunknown_mode = unk_mode;
+                prop_opts.isunknown_is_false =
+                    unk_mode == svlang::netlist::IsUnknownMode::AlwaysFalse;
                 properties =
                     crate::rtl_properties(compiled.compilation.trees(), &mut nl, &prop_opts);
                 if req.verify_initial_checks {
@@ -166,7 +171,7 @@ pub fn design_from_compiled(compiled: &CompiledDesign, req: &Request) -> Design 
                         &compiled.compilation,
                         &compiled.elaborated.design,
                         &mut nl,
-                        req.isunknown_is_false,
+                        unk_mode,
                     );
                 }
                 crate::immediate_checks(compiled.compilation.trees(), &nl, &mut properties);
@@ -281,6 +286,7 @@ pub fn lower_from_compiled_cancel(
         blast_memories_exclude,
         skip_initial_checks: req.skip_initial_checks || req.verify_initial_checks,
         isunknown_is_false: req.isunknown_is_false,
+        isunknown_mode: req.isunknown_mode(),
         bbox_mul_width: req.bbox_mul_width,
         bbox_array_words: req.bbox_array_words,
         bbox_array_bits: req.bbox_array_bits,

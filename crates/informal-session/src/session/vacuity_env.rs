@@ -1,12 +1,14 @@
 //! Environment consistency checks, assertion precondition vacuity checks,
 //! witness cover synthesis, and counterexample VCD trace writing for [`Session`].
 
+use super::backpressure::vacuity_budget;
 use super::types::*;
 use super::{has_target, only_target, trace_model};
 use anyhow::anyhow;
 use informal_engine::{portfolio, CheckRequest, Engine, ModelFormat, Verdict};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 impl Session {
     /// Cover assertion `i`'s precondition (`<name>:precondition` in the
@@ -18,12 +20,17 @@ impl Session {
         i: usize,
         btor: &str,
         engines: &[Arc<dyn Engine>],
+        batch_deadline: Option<Instant>,
     ) -> Option<Vacuity> {
         let name = format!("{}:precondition", self.props[i].name);
         let keep = format!("{}:precondition", self.check_name(i));
         if !has_target(btor, &keep) {
             return None;
         }
+        let Some(budget) = vacuity_budget(self.total_time_limit, self.time_limit, batch_deadline)
+        else {
+            return Some(Vacuity::NotChecked);
+        };
         let out = self.workdir.join(format!("prop_{i}.precondition.btor2"));
         let _ = std::fs::remove_file(trace_model(&out));
         let (model, section) = informal_svlang::split_trace(btor);
@@ -38,7 +45,7 @@ impl Session {
         let req = CheckRequest {
             model: out.clone(),
             format: ModelFormat::Btor2,
-            timeout: self.time_limit,
+            timeout: budget,
             effort: self.effort,
             max_depth: self.max_trace_length,
         };
@@ -48,7 +55,7 @@ impl Session {
             req.format,
             !self.engine_filter.is_empty(),
             self.effort,
-            self.time_limit,
+            budget,
         );
         let o = portfolio::run_scheduled(
             &plan.schedule,
@@ -102,12 +109,14 @@ impl Session {
         i: usize,
         btor: &str,
         engines: &[Arc<dyn Engine>],
+        batch_deadline: Option<Instant>,
     ) -> Option<String> {
         let name = format!("{}:witness", self.props[i].name);
         let keep = format!("{}:witness", self.check_name(i));
         if !has_target(btor, &keep) {
             return None;
         }
+        let budget = vacuity_budget(self.total_time_limit, self.time_limit, batch_deadline)?;
         let out = self.workdir.join(format!("prop_{i}.witness.btor2"));
         let _ = std::fs::remove_file(trace_model(&out));
         let (model, section) = informal_svlang::split_trace(btor);
@@ -120,7 +129,7 @@ impl Session {
         let req = CheckRequest {
             model: out.clone(),
             format: ModelFormat::Btor2,
-            timeout: self.time_limit,
+            timeout: budget,
             effort: self.effort,
             max_depth: self.max_trace_length,
         };
@@ -130,7 +139,7 @@ impl Session {
             req.format,
             !self.engine_filter.is_empty(),
             self.effort,
-            self.time_limit,
+            budget,
         );
         let o = portfolio::run_scheduled(
             &plan.schedule,
@@ -171,6 +180,18 @@ impl Session {
     /// Unless that is shorter than `depth`, the assumptions do not conflict
     /// within it (they may still over-constrain: see docs/vacuity.md).
     pub fn check_environment(&self, task: &str, btor: &str, depth: u32) -> Environment {
+        self.check_environment_with_deadline(task, btor, depth, None)
+    }
+
+    /// [`Self::check_environment`] capped by an optional wall-clock `deadline`
+    /// so bisection and conflict-set narrowing never overrun a prove batch budget.
+    pub(super) fn check_environment_with_deadline(
+        &self,
+        task: &str,
+        btor: &str,
+        depth: u32,
+        deadline: Option<Instant>,
+    ) -> Environment {
         let assumptions: Vec<String> = self
             .props
             .iter()
@@ -184,8 +205,11 @@ impl Session {
             assumptions,
             conflict_set: Vec::new(),
         };
+        if deadline.is_some_and(|dl| Instant::now() >= dl) || self.stop.load(Ordering::SeqCst) {
+            return env;
+        }
         let (model, _) = informal_svlang::split_trace(btor);
-        let probe = |n: u32| -> Option<bool> { self.trace_of_length(model, n) };
+        let probe = |n: u32| -> Option<bool> { self.trace_of_length(model, n, deadline) };
         match probe(depth) {
             Some(true) => env.allowed = Some(depth),
             None => {}
@@ -194,6 +218,11 @@ impl Session {
                 // -1 for none at all), hi has none.
                 let (mut lo, mut hi) = (-1i64, depth as i64);
                 while hi - lo > 1 {
+                    if deadline.is_some_and(|dl| Instant::now() >= dl)
+                        || self.stop.load(Ordering::SeqCst)
+                    {
+                        return env;
+                    }
                     let mid = (lo + hi) / 2;
                     match probe(mid as u32) {
                         Some(true) => lo = mid,
@@ -207,7 +236,7 @@ impl Session {
                     env.allowed = Some(0);
                     env.asked = env.asked.max(1);
                 }
-                env.conflict_set = self.conflict_set(model, (lo + 1) as u32);
+                env.conflict_set = self.conflict_set(model, (lo + 1) as u32, deadline);
             }
         }
         env
@@ -219,11 +248,14 @@ impl Session {
     /// smallest conflicting set in the sense that dropping any one member
     /// allows a trace (not always the smallest of all such sets). A probe
     /// that cannot decide keeps its owner in the set.
-    fn conflict_set(&self, model: &str, n: u32) -> Vec<String> {
+    fn conflict_set(&self, model: &str, n: u32, deadline: Option<Instant>) -> Vec<String> {
         let owners = self.constraint_owners(model, false);
-        narrow(model, &owners, |m| {
-            self.trace_of_length(m, n) == Some(false)
-        })
+        narrow_until(
+            model,
+            &owners,
+            |m| self.trace_of_length(m, n, deadline) == Some(false),
+            || deadline.is_some_and(|dl| Instant::now() >= dl) || self.stop.load(Ordering::SeqCst),
+        )
     }
 
     /// The constraint lines of `model` (and its `fair` lines when `fair`)
@@ -271,7 +303,21 @@ impl Session {
     /// Whether `model` (Btor2, its targets ignored) has a trace of `n`
     /// steps (states 0 to n) that meets every constraint. `None` when the
     /// in-house BMC is not available or did not finish.
-    fn trace_of_length(&self, model: &str, n: u32) -> Option<bool> {
+    fn trace_of_length(&self, model: &str, n: u32, deadline: Option<Instant>) -> Option<bool> {
+        if self.stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        let base_cap = self.time_limit.min(Duration::from_secs(60));
+        let timeout = match deadline {
+            None => base_cap,
+            Some(dl) => {
+                let rem = dl.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    return None;
+                }
+                base_cap.min(rem)
+            }
+        };
         let text = environment_model(model, n);
         let path = self.workdir.join(format!("environment_{n}.btor2"));
         std::fs::create_dir_all(&self.workdir).ok()?;
@@ -280,12 +326,10 @@ impl Session {
             max_depth: Some(n as usize),
             step: 1,
         };
-        let req = CheckRequest::new(
-            path.clone(),
-            ModelFormat::Btor2,
-            self.time_limit.min(Duration::from_secs(60)),
-        );
-        let r = bmc.check(&req, &informal_engine::RunContext::new(req.timeout));
+        let req = CheckRequest::new(path.clone(), ModelFormat::Btor2, timeout);
+        let mut ctx = informal_engine::RunContext::new(req.timeout);
+        ctx.cancel = informal_engine::CancelToken::from_shared(self.stop.clone());
+        let r = bmc.check(&req, &ctx);
         let _ = std::fs::remove_file(&path);
         match r.ok()?.verdict {
             Verdict::Unsafe { .. } => Some(true),
@@ -303,8 +347,20 @@ impl Session {
         if self.reset.is_none() {
             return 0;
         }
-        let tr = self.tick_reset();
-        tr.steps.max(1)
+        let multi_clock_or_edge = self.clocks.len() > 1
+            || self.clocks.iter().any(|c| c.factor > 1 || c.phase > 0)
+            || self
+                .elab
+                .as_ref()
+                .and_then(|d| d.stats.as_ref())
+                .is_some_and(|st| {
+                    st.clocks.len() > 1 || st.clocks.iter().any(|c| c.edges.len() > 1)
+                });
+        if multi_clock_or_edge && self.async_clock_groups.is_empty() {
+            self.tick_reset().steps.max(1)
+        } else {
+            1
+        }
     }
 
     /// Run 2QBF dead-end / trap-state detection on the current task's environment
@@ -569,6 +625,15 @@ fn narrow(
     owners: &[(usize, String)],
     conflicts: impl Fn(&str) -> bool,
 ) -> Vec<String> {
+    narrow_until(model, owners, conflicts, || false)
+}
+
+fn narrow_until(
+    model: &str,
+    owners: &[(usize, String)],
+    conflicts: impl Fn(&str) -> bool,
+    stop: impl Fn() -> bool,
+) -> Vec<String> {
     let mut names: Vec<&str> = Vec::new();
     let mut has_reset = false;
     for (_, o) in owners {
@@ -589,7 +654,11 @@ fn narrow(
     }
     let mut dropped: Vec<&str> = Vec::new();
     let mut kept = Vec::new();
-    for &name in &names {
+    for (idx, &name) in names.iter().enumerate() {
+        if stop() {
+            kept.extend(names[idx..].iter().map(|&s| s.to_string()));
+            break;
+        }
         dropped.push(name);
         let without: String = model
             .lines()

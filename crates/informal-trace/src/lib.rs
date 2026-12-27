@@ -17,6 +17,8 @@ pub mod fst_read;
 pub mod fst_write;
 mod lz4;
 pub mod vcd;
+mod word_sim;
+mod word_val;
 
 use anyhow::{bail, Context, Result};
 use informal_aig::{is_neg, var, Aig, Init, Lit, Node};
@@ -127,7 +129,17 @@ pub fn replay_witness_multi(
     prop: &str,
     clocks: &[&str],
 ) -> Result<TraceData> {
-    let g = informal_aig::load(model).with_context(|| format!("loading {}", model.display()))?;
+    let g = match informal_aig::load(model) {
+        Ok(g) => g,
+        Err(err) => {
+            // Fall back to word-level Btor2 simulation when the model uses
+            // unblasted `Sort::Array` states (which bit-level AIG loading rejects).
+            if format!("{err:#}").contains("arrays") {
+                return word_sim::replay_btor2_word(model, w, prop, clocks);
+            }
+            return Err(err).with_context(|| format!("loading {}", model.display()));
+        }
+    };
     let frames = simulate(&g, w)?;
     let bad = |f: usize| g.bads.iter().any(|&b| lit(&frames[f], b));
     if !bad(w.depth) {

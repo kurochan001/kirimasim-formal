@@ -1,12 +1,14 @@
 //! Session prove driver: per-task model lowering, portfolio execution,
 //! stop/timeout bookkeeping, and post-proof vacuity, witness, and proof-core passes.
 
+use super::backpressure::vacuity_budget;
 use super::types::*;
 use super::vacuity_env::has_constraints;
 use crate::progress::Tracker;
 use anyhow::{anyhow, bail};
+#[cfg(test)]
 use informal_engine::portfolio::EngineRun;
-use informal_engine::{portfolio, CheckRequest, Engine, LemmaHub, ModelFormat, Progress, Verdict};
+use informal_engine::{portfolio, CheckRequest, Engine, ModelFormat, Progress, Verdict};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -210,6 +212,39 @@ impl Session {
         self.mark_undetermined(which, tracker, base, "total time limit");
     }
 
+    /// Mark one pending property timed out due to `total_time_limit`, preserving
+    /// any reached `prior_bound` on its stats.
+    pub(super) fn mark_total_timeout_with_bound(
+        &mut self,
+        i: usize,
+        slot: usize,
+        tracker: Option<&Tracker>,
+        prior_bound: Option<u32>,
+    ) {
+        let status = Status::Undetermined {
+            reason: "total time limit".into(),
+        };
+        let mut stats = prior_bound.map(|pb| {
+            let mut st = crate::stats::ProofStats::of_run(&status, &[], 0, None, None);
+            st.max_bound = Some(pb);
+            st.depth = Some(pb);
+            st.depth_kind = Some("bound");
+            st
+        });
+        if stats.is_none() {
+            stats = None;
+        }
+        if let Some(t) = tracker {
+            t.finished(slot, &status, &[]);
+        }
+        self.props[i].status = status;
+        self.props[i].trace = None;
+        self.props[i].engines.clear();
+        self.props[i].stats = stats;
+        self.props[i].certificate = None;
+        self.publish_snapshot();
+    }
+
     fn note_bounded_liveness(&self, name: &str, bound: u32) {
         self.log(&format!(
             "{name}: bounded liveness check found no lasso within {bound} model steps (stem+loop step bound, not an unbounded liveness or safety cycle proof)"
@@ -250,9 +285,19 @@ impl Session {
                 .iter()
                 .any(|p| p.enabled && p.kind == Kind::Assume && p.task == task);
             if self.environment_depth > 0 && assumes && has_constraints(btor) {
-                let env = self.check_environment(task, btor, self.environment_depth);
-                self.report_environment(&env);
-                environment = Some(env);
+                if let Some(env_budget) =
+                    vacuity_budget(self.total_time_limit, self.time_limit, batch_deadline)
+                {
+                    let env_deadline = Some(Instant::now() + env_budget);
+                    let env = self.check_environment_with_deadline(
+                        task,
+                        btor,
+                        self.environment_depth,
+                        env_deadline,
+                    );
+                    self.report_environment(&env);
+                    environment = Some(env);
+                }
             }
         }
         let under_ai = self.ai_in_force_for(task);
@@ -305,7 +350,8 @@ impl Session {
                     break;
                 }
                 if elig(&self.props[i]) {
-                    self.props[i].vacuity = self.check_precondition(i, btor, engines);
+                    self.props[i].vacuity =
+                        self.check_precondition(i, btor, engines, batch_deadline);
                 }
             }
             let vacuous: Vec<&str> = targets
@@ -341,7 +387,8 @@ impl Session {
                     break;
                 }
                 if elig(&self.props[i]) {
-                    self.props[i].witness_trace = self.check_witness_cover(i, btor, engines);
+                    self.props[i].witness_trace =
+                        self.check_witness_cover(i, btor, engines, batch_deadline);
                 }
             }
         }
@@ -386,6 +433,7 @@ impl Session {
             lazy_trace,
             max_slots_override,
         } = opts;
+        let t_start = Instant::now();
         let kind = self.props[i].kind;
         let text = std::fs::read_to_string(model).unwrap_or_default();
         let has = |op: &str| {
@@ -395,12 +443,27 @@ impl Session {
         };
         let has_justice = has("justice") > 0;
         let bads = has("bad") + usize::from(has_justice);
+        let auto_mem_abs_eligible = kind == Kind::Assert
+            && !has_justice
+            && self.certificates.is_none()
+            && text.contains(" sort array ");
+        // Reserve a bounded slice of `timeout` for automatic 1-slot/2-slot sound
+        // memory abstraction fallback if primary word-level solvers stall on an
+        // unblasted `Sort::Array` safety assertion.
+        let primary_timeout = if auto_mem_abs_eligible && timeout >= Duration::from_millis(600) {
+            let reserve = timeout
+                .mul_f64(0.30)
+                .clamp(Duration::from_millis(300), Duration::from_secs(30));
+            timeout.saturating_sub(reserve).max(Duration::from_millis(300))
+        } else {
+            timeout
+        };
         let plan = informal_engine::selector::plan_for_btor_with_effort_and_slots(
             engines,
             &text,
             !self.engine_filter.is_empty(),
             effort,
-            timeout,
+            primary_timeout,
             max_slots_override,
         );
         if bads == 0 {
@@ -557,7 +620,7 @@ impl Session {
         let req = CheckRequest {
             model: model.to_path_buf(),
             format: ModelFormat::Btor2,
-            timeout,
+            timeout: primary_timeout,
             effort,
             max_depth: self.max_trace_length,
         };
@@ -672,6 +735,40 @@ impl Session {
                 reason: format!("counterexample did not replay ({winner})"),
             };
         }
+        if auto_mem_abs_eligible
+            && matches!(status, Status::Undetermined { .. })
+            && !self.stop.load(Ordering::SeqCst)
+        {
+            let rem_fallback = timeout.saturating_sub(t_start.elapsed());
+            if rem_fallback >= Duration::from_millis(150) {
+                if let Some(abs_outcome) = self.try_auto_memory_abstraction(
+                    i,
+                    model,
+                    &text,
+                    engines,
+                    effort,
+                    rem_fallback,
+                    lazy_trace.as_ref(),
+                    max_slots_override,
+                    t_start,
+                ) {
+                    if let Some((dir, key)) = cache_ctx {
+                        if self.prove_cache_mode.can_write() {
+                            crate::cache::store_with_cert(
+                                &dir,
+                                &key,
+                                kind,
+                                &abs_outcome.status,
+                                abs_outcome.stats.as_ref(),
+                                Some(&text),
+                                abs_outcome.certificate.as_ref(),
+                            );
+                        }
+                    }
+                    return abs_outcome;
+                }
+            }
+        }
         let mut runs = o.profile;
         if let Status::Cex {
             depth: Some(d),
@@ -736,71 +833,7 @@ impl Session {
     }
 }
 
-/// Deferred generator for `prop_i.trace.btor2`: writes the unpruned target model
-/// with `; informal-trace-outputs` only when a `Cex` or `Covered` witness needs it.
-#[derive(Clone)]
-pub(super) struct LazyTrace<'a> {
-    pub full_btor: &'a str,
-    pub keep: String,
-    pub self_helpers: Vec<String>,
-}
-
-impl LazyTrace<'_> {
-    pub(super) fn materialize(&self, model: &Path) {
-        let mut per_trace = super::only_target(self.full_btor, &self.keep);
-        if !self.self_helpers.is_empty() {
-            per_trace = super::drop_assumptions(&per_trace, &self.self_helpers);
-        }
-        // For liveness (`justice`) properties, `l2s` checks loop closure over
-        // every `state` in the model. Prune non-COI states while keeping
-        // combinational trace outputs over COI states so the lasso replays
-        // faithfully against the exact state space proved on `prop_i.btor2`.
-        let is_liveness = per_trace
-            .lines()
-            .any(|l| l.split_whitespace().nth(1) == Some("justice"));
-        let out_text = if is_liveness {
-            informal_ir::parse(&per_trace)
-                .map(|m| informal_ir::print(&informal_ir::prune_coi_with_comb_outputs(&m)))
-                .unwrap_or(per_trace)
-        } else {
-            per_trace
-        };
-        let _ = std::fs::write(super::trace_model(model), out_text);
-    }
-}
-
-/// Result returned by [`Session::check_one_with`] so parallel workers stay read-only on `Session`.
-pub(super) struct CheckOneOutcome {
-    pub status: Status,
-    pub trace: Option<String>,
-    pub runs: Vec<EngineRun>,
-    pub stats: Option<crate::stats::ProofStats>,
-    pub certificate: Option<informal_engine::Certificate>,
-}
-
-impl CheckOneOutcome {
-    pub(super) fn simple(status: Status) -> Self {
-        Self {
-            status,
-            trace: None,
-            runs: Vec::new(),
-            stats: None,
-            certificate: None,
-        }
-    }
-}
-
-/// Parameters for a single-property portfolio check in [`Session::check_one_with`].
-pub(super) struct CheckOneOpts<'a> {
-    pub engines: &'a [Arc<dyn Engine>],
-    pub tracker: Option<(&'a Tracker, usize)>,
-    pub effort: Effort,
-    pub timeout: Duration,
-    pub allow_bounded_promote: bool,
-    pub lemma_hub: Option<Arc<LemmaHub>>,
-    pub lazy_trace: Option<LazyTrace<'a>>,
-    pub max_slots_override: Option<usize>,
-}
+pub(super) use super::prove_abs::{CheckOneOpts, CheckOneOutcome, LazyTrace};
 
 #[cfg(test)]
 #[path = "prove_tests.rs"]

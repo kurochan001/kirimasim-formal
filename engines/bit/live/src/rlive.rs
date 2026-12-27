@@ -25,7 +25,9 @@
 use crate::cycle::{probe_forward, prove_no_fair_cycle_by_monotonic_freeze, ForwardProbe};
 use crate::lasso::{prove_raw_safety_bads, try_extract_counterexample, verify_lasso};
 use informal_aig::{lit_val, neg, Aig, Init, Lit, FALSE, TRUE};
-use informal_bmc::{certify, ic3, result, solver, unknown, Checked, FORMATS};
+use informal_bmc::{
+    certify, ic3, result, seed_raw_aig_from_hub, solver, unknown, Checked, FORMATS,
+};
 use informal_engine::{
     Capabilities, Certificate, CheckRequest, Effort, Engine, EngineDomain, EngineKind,
     EngineResult, Progress, RunContext, Verdict,
@@ -70,6 +72,10 @@ fn run_certified_ic3(g: &Aig, ctx: &RunContext, slice_cap: Duration) -> SafetyOu
     let Some(mut ic3) = ic3::Ic3::with_config(&simp, Box::new(move || solver(&c_make)), cfg) else {
         return SafetyOutcome::Unknown;
     };
+    let hub_cubes = seed_raw_aig_from_hub(g, &simp, &map, &sctx, Duration::from_millis(200));
+    if !hub_cubes.is_empty() {
+        ic3.assume_invariant(hub_cubes);
+    }
     match ic3.check(&sctx) {
         Verdict::Safe => {
             let Some(lemmas) = ic3.invariant() else {
@@ -578,6 +584,7 @@ impl Engine for RLive {
             min_effort: Effort::Standard,
             // Emits `Certificate::Trace` on `Unsafe`, but `Safe` returns `certificate: None`.
             certifies: false,
+            lemma_import: true,
             ..Default::default()
         }
     }

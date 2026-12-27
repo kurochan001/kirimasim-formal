@@ -37,13 +37,22 @@ pub struct LatchCodec {
 impl LatchCodec {
     /// Build a codec directly from `p` (O(|orig.latches| + |p.latches|), no disk I/O).
     pub fn from_prepared(p: &Prepared) -> Self {
-        let p_latch_vars: HashSet<u32> = p.latches.iter().map(|l| var(l.lit)).collect();
+        Self::from_parts(p, &p.latch_map, &p.latch_keys)
+    }
+
+    /// Build a codec from a simplified AIG `simp`, its `latch_map` from an
+    /// original model, and canonical `latch_keys` for that original model.
+    pub fn from_parts(
+        simp: &Aig,
+        latch_map: &informal_aig::preprocess::LatchMap,
+        latch_keys: &[LatchKey],
+    ) -> Self {
+        let p_latch_vars: HashSet<u32> = simp.latches.iter().map(|l| var(l.lit)).collect();
         let mut rev = HashMap::with_capacity(p_latch_vars.len());
-        let mut fwd = HashMap::with_capacity(p.latch_map.len());
-        for (orig_idx, slot) in p.latch_map.iter().enumerate() {
+        let mut fwd = HashMap::with_capacity(latch_map.len());
+        for (orig_idx, slot) in latch_map.iter().enumerate() {
             let Some(m) = *slot else { continue };
-            let key = p
-                .latch_keys
+            let key = latch_keys
                 .get(orig_idx)
                 .cloned()
                 .unwrap_or_else(|| LatchKey::index(orig_idx as u32));
@@ -158,6 +167,36 @@ impl HubBridge {
             seen_standing: HashSet::new(),
             publish_frames: frames_on,
             import_frames: frames_on,
+        })
+    }
+
+    /// Create a standing-invariant bridge for a raw/simplified AIG pair (e.g.
+    /// shared-frame multi-property IC3) without requiring a single-property
+    /// [`Prepared`] wrapper.
+    pub fn from_parts(
+        raw: &Aig,
+        simp: &Aig,
+        latch_map: &informal_aig::preprocess::LatchMap,
+        ctx: &RunContext,
+        source: impl Into<String>,
+    ) -> Option<Self> {
+        let hub = ctx.lemma_hub.as_ref()?.clone();
+        let publisher_id = hub.next_publisher_id();
+        let latch_keys = crate::prep::latch_keys_of(raw);
+        let design_hash = crate::store::design_hash(raw);
+        Some(Self {
+            hub,
+            design_hash,
+            property_hash: design_hash,
+            folded: None,
+            source: source.into(),
+            publisher_id,
+            codec: LatchCodec::from_parts(simp, latch_map, &latch_keys),
+            standing_cursor: 0,
+            frame_cursor: 0,
+            seen_standing: HashSet::new(),
+            publish_frames: false,
+            import_frames: false,
         })
     }
 
@@ -389,6 +428,64 @@ pub fn seed_from_hub(
     };
     let inv = bridge.poll_standing_verified(p, &[], ctx, Duration::from_secs(2));
     (Some(bridge), inv)
+}
+
+/// Import and Houdini-validate `LemmaScope::Standing` safety invariants from
+/// `ctx.lemma_hub` onto a simplified AIG `simp` obtained from `raw` via
+/// `latch_map`.
+///
+/// Used by liveness engines (`informal-klive`, `informal-rlive`) that construct
+/// derived safety AIGs directly from the un-transformed model rather than
+/// through [`Prepared`]. Every imported candidate is re-validated via bounded
+/// Houdini on `simp` before being returned (zero-trust soundness).
+pub fn seed_raw_aig_from_hub(
+    raw: &Aig,
+    simp: &Aig,
+    latch_map: &informal_aig::preprocess::LatchMap,
+    ctx: &RunContext,
+    max_budget: Duration,
+) -> Vec<ic3::Cube> {
+    let Some(hub) = ctx.lemma_hub.as_ref() else {
+        return Vec::new();
+    };
+    if hub.standing_seq() == 0 || ctx.should_stop() {
+        return Vec::new();
+    }
+    let latch_keys = crate::prep::latch_keys_of(raw);
+    let design_hash = crate::store::design_hash(raw);
+    let codec = LatchCodec::from_parts(simp, latch_map, &latch_keys);
+    let mut cursor = 0usize;
+    let entries = hub.poll_standing(&mut cursor, design_hash, None, 0);
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let mut cands: Vec<ic3::Cube> = Vec::new();
+    let mut seen: HashSet<ic3::Cube> = HashSet::new();
+    for entry in &entries {
+        if let Some(cube) = codec.decode_clause(&entry.clause) {
+            if seen.insert(cube.clone()) {
+                cands.push(cube);
+            }
+        }
+    }
+    if cands.is_empty() {
+        return Vec::new();
+    }
+    let n_cands = cands.len() as u64;
+    let now = Instant::now();
+    let rest = ctx.deadline.saturating_duration_since(now);
+    let budget = max_budget.min((rest / 10).max(Duration::from_millis(5)).min(rest));
+    let mut h = ctx.clone();
+    h.deadline = now + budget;
+
+    let Some(inv) = invariant::houdini(simp, cands, || solver(&h), &h) else {
+        hub.record_import(n_cands, 0, 0);
+        return Vec::new();
+    };
+    let n_acc = inv.len() as u64;
+    let n_rej = n_cands.saturating_sub(n_acc);
+    hub.record_import(n_cands, n_acc, n_rej);
+    inv
 }
 
 /// Publish an independently certified invariant (`certify::check` or

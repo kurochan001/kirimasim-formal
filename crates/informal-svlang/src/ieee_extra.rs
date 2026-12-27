@@ -376,7 +376,7 @@ pub(crate) fn initial_time0_checks(
     comp: &svlang::Compilation,
     design: &svlang::ElaboratedDesign,
     nl: &mut Netlist,
-    isunknown_is_false: bool,
+    isunknown_mode: svlang::netlist::IsUnknownMode,
 ) -> Result<(), String> {
     use svlang::netlist::{Check, CheckKind, State, StateId, ValueId, ValueKind, ValueNode};
     use svlang::syntax::Child;
@@ -542,7 +542,7 @@ pub(crate) fn initial_time0_checks(
                     &arena,
                     &prop,
                     false,
-                    isunknown_is_false,
+                    isunknown_mode != svlang::netlist::IsUnknownMode::Reject,
                 )
                 .map_err(|ds| {
                     format!(
@@ -586,7 +586,7 @@ pub(crate) fn initial_time0_checks(
                     &arena,
                     &prop,
                     false,
-                    isunknown_is_false,
+                    isunknown_mode != svlang::netlist::IsUnknownMode::Reject,
                 )
                 .map_err(|ds| {
                     format!(
@@ -656,7 +656,7 @@ pub(crate) fn procedural_checker_enables(
     comp: &svlang::Compilation,
     design: &svlang::ElaboratedDesign,
     nl: &mut Netlist,
-    isunknown_is_false: bool,
+    isunknown_mode: svlang::netlist::IsUnknownMode,
 ) -> Result<(), String> {
     use svlang::{ElabItemKind, SyntaxKind};
 
@@ -753,7 +753,7 @@ pub(crate) fn procedural_checker_enables(
                 &arena,
                 &prop,
                 false,
-                isunknown_is_false,
+                isunknown_mode == svlang::netlist::IsUnknownMode::AlwaysFalse,
             )
             .map_err(|ds| {
                 format!(

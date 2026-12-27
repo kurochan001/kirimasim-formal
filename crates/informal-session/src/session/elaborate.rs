@@ -174,6 +174,8 @@ impl Session {
             skip_initial_checks: self.design.skip_initial_checks,
             verify_initial_checks: self.design.verify_initial_checks,
             isunknown_is_false: self.design.isunknown_is_false,
+            strict_isunknown: self.design.strict_isunknown,
+            strict_case_eq: self.design.strict_case_eq,
             transparent_async_reset: self.transparent_async_reset,
             ..Default::default()
         };
@@ -595,33 +597,31 @@ impl Session {
             skip_initial_checks: self.design.skip_initial_checks,
             verify_initial_checks: self.design.verify_initial_checks,
             isunknown_is_false: self.design.isunknown_is_false,
+            strict_isunknown: self.design.strict_isunknown,
             strict_case_eq: self.design.strict_case_eq,
             ..Default::default()
         };
         if let Some(w) = req.bbox_mul_width {
-            self.log(&format!(
-                "elaborate -bbox_mul {w}: variable-by-variable multipliers/dividers of width >= {w} are free cuts in this model"
-            ));
+            self.log(&format!("elaborate -bbox_mul {w}: variable-by-variable multipliers/dividers of width >= {w} are free cuts in this model"));
         }
         if let Some(n) = req.bbox_array_words {
-            self.log(&format!(
-                "elaborate -bbox_a {n}: memories of >= {n} words have free read ports in this model"
-            ));
+            self.log(&format!("elaborate -bbox_a {n}: memories of >= {n} words have free read ports in this model"));
         }
         if let Some(bits) = req.bbox_array_bits {
-            self.log(&format!(
-                "elaborate -bbox_a_bits {bits}: memories of >= {bits} total bits have free read ports in this model"
-            ));
+            self.log(&format!("elaborate -bbox_a_bits {bits}: memories of >= {bits} total bits have free read ports in this model"));
         }
         // What the user chose to leave out is said with every model.
         if req.skip_initial_checks {
             self.log("set_lowering skip_initial_checks is on: assertions in initial blocks that check a signal at time zero are left out of this model");
         }
-        match (req.isunknown_is_false, req.strict_case_eq) {
-            (true, false) => self.log("set_lowering isunknown_is_false is on: $isunknown is 0 and ===/!== against X/Z literals are 0/1 in this model"),
-            (true, true) => self.log("set_lowering isunknown_is_false and strict_case_eq are on: $isunknown is 0; all 4-state ===/!== comparisons are rejected"),
-            (false, true) => self.log("set_lowering strict_case_eq is on: all 4-state ===/!== comparisons are rejected"),
-            (false, false) => {}
+        match (req.strict_isunknown, req.isunknown_is_false, req.strict_case_eq) {
+            (false, true, false) => self.log("set_lowering isunknown_is_false is on: $isunknown is 0 and ===/!== against X/Z literals are 0/1 in this model"),
+            (false, true, true) => self.log("set_lowering isunknown_is_false and strict_case_eq are on: $isunknown is 0; all 4-state ===/!== comparisons are rejected"),
+            (false, false, true) => self.log("set_lowering strict_case_eq is on: all 4-state ===/!== comparisons are rejected"),
+            (true, _, true) => self.log("set_lowering strict_isunknown and strict_case_eq are on: all 4-state $isunknown calls and ===/!== comparisons are rejected"),
+            (true, true, false) => self.log("set_lowering strict_isunknown is on (overriding isunknown_is_false for $isunknown): all 4-state $isunknown calls are rejected; ===/!== against X/Z literals are 0/1"),
+            (true, false, false) => self.log("set_lowering strict_isunknown is on: all 4-state $isunknown calls (including SVA properties) are rejected"),
+            (false, false, false) => {}
         }
         if !(req.black_box_modules.is_empty() && req.black_box_instances.is_empty()) {
             self.log(&format!(

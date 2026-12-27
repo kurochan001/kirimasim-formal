@@ -12,6 +12,10 @@ use informal_engine::{
 use informal_sat::Answer;
 use std::time::Instant;
 
+pub use crate::multi_bmc::{
+    check_multi_bad, check_multi_bad_model, replay_target, MultiBadHit, MultiBadOutcome,
+};
+
 /// Bounded model checking: is a bad state reachable in exactly k steps,
 /// for k = 0, 1, 2, ...? Never proves. With `step` > 1 it unrolls `step`
 /// frames per SAT call and asks for a bad state in any of them (rIC3's

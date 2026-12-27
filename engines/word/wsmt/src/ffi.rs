@@ -93,6 +93,16 @@ impl Bz {
         Ok(Bz { p })
     }
 
+    /// Allocate a Bitwuzla solver instance with model generation enabled (for
+    /// extracting named `informalw 1` witnesses on `Verdict::Unsafe`).
+    pub(crate) fn new_models(timeout_ms: i64, cancel: &AtomicBool) -> anyhow::Result<Self> {
+        let p = unsafe { raw::informal_bw_new_opts(timeout_ms, cancel, 1, 0) };
+        if p.is_null() {
+            bail!("bitwuzla: failed to initialize model-producing solver context");
+        }
+        Ok(Bz { p })
+    }
+
     /// Allocate a Bitwuzla solver instance with model generation and UNSAT-assumption cores.
     pub(crate) fn new_ic3(timeout_ms: i64, cancel: &AtomicBool) -> anyhow::Result<Self> {
         let p = unsafe { raw::informal_bw_new_opts(timeout_ms, cancel, 1, 1) };
@@ -505,4 +515,176 @@ pub(crate) fn unroll_step(
         any = bz.op("or", &[any, b], 0, 0)?;
     }
     Ok((f, any))
+}
+
+/// Extract an `informalw 1` named counterexample witness from a SAT `bz` model
+/// over `frames[0..=depth]`.
+///
+/// Emits frame-0 values for all named `BitVec` states, frame-0 read-sampled
+/// values (`<arr>@<msb_addr>[i]=b`) for uninitialized `Sort::Array` states,
+/// and per-frame values for all named `BitVec` primary inputs.
+#[cfg(informal_bitwuzla)]
+pub(crate) fn extract_named_witness(
+    m: &Model,
+    bz: &Bz,
+    sorts: &HashMap<u32, i32>,
+    init: &HashMap<u32, i64>,
+    frames: &[HashMap<u32, T>],
+    depth: usize,
+) -> anyhow::Result<String> {
+    let mut s = format!("informalw 1\ndepth {depth}\ninit");
+    let f0 = frames
+        .first()
+        .ok_or_else(|| anyhow!("empty witness frames"))?;
+
+    for l in m.with_op(Op::State) {
+        let Some(name) = l.symbol.as_deref() else {
+            continue;
+        };
+        let Some(Sort::BitVec(w)) = l.sort.and_then(|sid| m.sort(sid)) else {
+            continue;
+        };
+        let &term = f0
+            .get(&l.id)
+            .ok_or_else(|| anyhow!("missing state term n{}", l.id))?;
+        let bits = bz.get_value_bits(term)?;
+        append_signal_bits(&mut s, name, w, &bits);
+    }
+
+    // For uninitialized `Sort::Array` states, sample frame-0 element values at
+    // every concrete read address observed in frames `0..=depth` so word-level
+    // trace replay reproduces uninitialized reads faithfully.
+    let uninit_arrays: Vec<(u32, &str, u32, u32)> = m
+        .with_op(Op::State)
+        .filter_map(|l| {
+            if init.contains_key(&l.id) {
+                return None;
+            }
+            let name = l.symbol.as_deref()?;
+            let Sort::Array { index, element } = l.sort.and_then(|sid| m.sort(sid))? else {
+                return None;
+            };
+            Some((l.id, name, index, element))
+        })
+        .collect();
+    if !uninit_arrays.is_empty() {
+        let mut read_addrs_by_idx_width: HashMap<u32, Vec<String>> = HashMap::new();
+        for l in m.with_op(Op::Read) {
+            let Some(&addr_arg) = l.args.get(1) else {
+                continue;
+            };
+            let addr_id = addr_arg.unsigned_abs() as u32;
+            let Some(addr_w) = m.line(addr_id).and_then(|al| al.sort).and_then(|s| m.width(s))
+            else {
+                continue;
+            };
+            let entry = read_addrs_by_idx_width.entry(addr_w).or_default();
+            for fk in frames.iter().take(depth + 1) {
+                let Some(&addr_t) = fk.get(&addr_id) else {
+                    continue;
+                };
+                let term = if addr_arg < 0 {
+                    bz.op("not", &[addr_t], 0, 0)?
+                } else {
+                    addr_t
+                };
+                if let Ok(bits) = bz.get_value_bits(term) {
+                    if !entry.contains(&bits) {
+                        entry.push(bits);
+                    }
+                }
+            }
+        }
+        for (arr_id, name, idx_sort_id, elem_sort_id) in uninit_arrays {
+            let Some(idx_w) = m.width(idx_sort_id) else {
+                continue;
+            };
+            let Some(addrs) = read_addrs_by_idx_width.get(&idx_w) else {
+                continue;
+            };
+            let Some(&arr_f0) = f0.get(&arr_id) else {
+                continue;
+            };
+            let Some(&bz_idx_sort) = sorts.get(&idx_sort_id) else {
+                continue;
+            };
+            let Some(elem_w) = m.width(elem_sort_id) else {
+                continue;
+            };
+            for addr_bits in addrs {
+                if let Ok(addr_val) = bz.value(bz_idx_sort, addr_bits) {
+                    if let Ok(sel) = bz.op("read", &[arr_f0, addr_val], 0, 0) {
+                        if let Ok(val_bits) = bz.get_value_bits(sel) {
+                            let key = format!("{name}@{addr_bits}");
+                            append_signal_bits(&mut s, &key, elem_w, &val_bits);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Collect `next`-less `BitVec` states so each transition `k -> k + 1` records
+    // their unconstrained next-frame value under `<name>$next_free` for exact replay.
+    let has_next: std::collections::HashSet<u32> = m
+        .with_op(Op::Next)
+        .filter_map(|l| l.args.first().copied().filter(|&a| a > 0).map(|a| a as u32))
+        .collect();
+    let free_next_states: Vec<(u32, &str, u32)> = m
+        .with_op(Op::State)
+        .filter_map(|l| {
+            if has_next.contains(&l.id) {
+                return None;
+            }
+            let name = l.symbol.as_deref()?;
+            let Sort::BitVec(w) = l.sort.and_then(|sid| m.sort(sid))? else {
+                return None;
+            };
+            Some((l.id, name, w))
+        })
+        .collect();
+
+    for (k, fk) in frames.iter().enumerate().take(depth + 1) {
+        s += &format!("\n@{k}");
+        for l in m.with_op(Op::Input) {
+            let Some(name) = l.symbol.as_deref() else {
+                continue;
+            };
+            let Some(Sort::BitVec(w)) = l.sort.and_then(|sid| m.sort(sid)) else {
+                continue;
+            };
+            let &term = fk
+                .get(&l.id)
+                .ok_or_else(|| anyhow!("missing input term n{}", l.id))?;
+            let bits = bz.get_value_bits(term)?;
+            append_signal_bits(&mut s, name, w, &bits);
+        }
+        if k < depth {
+            if let Some(f_next) = frames.get(k + 1) {
+                for &(st_id, name, w) in &free_next_states {
+                    if let Some(&term) = f_next.get(&st_id) {
+                        if let Ok(bits) = bz.get_value_bits(term) {
+                            let key = format!("{name}$next_free");
+                            append_signal_bits(&mut s, &key, w, &bits);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    s.push('\n');
+    Ok(s)
+}
+
+#[cfg(informal_bitwuzla)]
+fn append_signal_bits(out: &mut String, name: &str, width: u32, msb_bits: &str) {
+    if width == 1 {
+        if let Some(ch) = msb_bits.chars().last() {
+            out.push_str(&format!(" {name}={ch}"));
+        }
+        return;
+    }
+    for (i, ch) in msb_bits.chars().rev().enumerate() {
+        out.push_str(&format!(" {name}[{i}]={ch}"));
+    }
 }

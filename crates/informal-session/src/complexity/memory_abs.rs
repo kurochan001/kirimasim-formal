@@ -445,6 +445,30 @@ pub fn concretize_cex_on_concrete_model(
     workdir: &std::path::Path,
     timeout: std::time::Duration,
 ) -> Result<CexConcretization, String> {
+    concretize_cex_with_witness(
+        abstract_btor,
+        abstract_cert,
+        concrete_btor,
+        engines,
+        workdir,
+        timeout,
+        None,
+    )
+    .map(|(res, _)| res)
+}
+
+/// Like [`concretize_cex_on_concrete_model`], also returning any named `informalw 1`
+/// witness produced by the concrete solver on `CexConcretization::Genuine`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn concretize_cex_with_witness(
+    abstract_btor: &str,
+    abstract_cert: &informal_engine::Certificate,
+    concrete_btor: &str,
+    engines: &[std::sync::Arc<dyn informal_engine::Engine>],
+    workdir: &std::path::Path,
+    timeout: std::time::Duration,
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<(CexConcretization, Option<String>), String> {
     use informal_engine::{CheckRequest, Engine, ModelFormat, RunContext, Verdict};
 
     let informal_engine::Certificate::Trace {
@@ -554,16 +578,18 @@ pub fn concretize_cex_on_concrete_model(
     }
 
     std::fs::create_dir_all(workdir).map_err(|e| format!("concretize_cex: {e}"))?;
-    let seq = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    static CONC_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = CONC_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let pinned_path = workdir.join(format!("concretize_{}_{seq}.btor2", std::process::id()));
     std::fs::write(&pinned_path, &pinned).map_err(|e| format!("concretize_cex: {e}"))?;
 
     let has_arrays = conc_core.contains(" sort array ");
     let mut req = CheckRequest::new(pinned_path.clone(), ModelFormat::Btor2, timeout);
     req.max_depth = Some(depth as u32);
+    let mut rctx = RunContext::new(timeout);
+    if let Some(s) = stop {
+        rctx.cancel = informal_engine::CancelToken::from_shared(s);
+    }
 
     let res = if has_arrays {
         let word_eng = engines
@@ -585,17 +611,18 @@ pub fn concretize_cex_on_concrete_model(
             let _ = std::fs::remove_file(&pinned_path);
             return Err("concretize_cex: concrete model uses Sort::Array but no word-level engine was supplied".into());
         };
-        eng.check(&req, &RunContext::new(timeout))
+        eng.check(&req, &rctx)
     } else {
         let bmc = informal_bmc::Bmc {
             max_depth: Some(depth),
             step: 1,
         };
-        bmc.check(&req, &RunContext::new(timeout))
+        bmc.check(&req, &rctx)
     };
     let _ = std::fs::remove_file(&pinned_path);
 
     let res = res.map_err(|e| format!("concretize_cex (bmc): {e:#}"))?;
+    let concrete_witness = res.witness;
     match res.verdict {
         Verdict::Unsafe { depth: Some(d) } => {
             if has_arrays {
@@ -603,10 +630,13 @@ pub fn concretize_cex_on_concrete_model(
                     init: String::new(),
                     inputs: Vec::new(),
                 });
-                return Ok(CexConcretization::Genuine {
-                    depth: d as usize,
-                    certificate: cert,
-                });
+                return Ok((
+                    CexConcretization::Genuine {
+                        depth: d as usize,
+                        certificate: cert,
+                    },
+                    concrete_witness,
+                ));
             }
             let conc_aig = informal_aig::btor::from_btor2(&conc_m)
                 .map_err(|e| format!("concretize_cex (concrete aig): {e:#}"))?;
@@ -638,22 +668,31 @@ pub fn concretize_cex_on_concrete_model(
                     .map(informal_engine::certificate::bits)
                     .collect(),
             };
-            Ok(CexConcretization::Genuine {
-                depth: d as usize,
-                certificate: conc_cert,
-            })
+            Ok((
+                CexConcretization::Genuine {
+                    depth: d as usize,
+                    certificate: conc_cert,
+                },
+                concrete_witness,
+            ))
         }
-        Verdict::Safe => Ok(CexConcretization::Spurious {
-            reason: format!(
-                "concrete model proved safe under abstract primary-input sequence (depth {depth})"
-            ),
-        }),
-        Verdict::Unknown { reason } if reason.starts_with("bound") || reason.contains("depth") => {
-            Ok(CexConcretization::Spurious {
+        Verdict::Safe => Ok((
+            CexConcretization::Spurious {
                 reason: format!(
-                    "concrete model cannot violate property within {depth} steps under abstract primary-input sequence"
+                    "concrete model proved safe under abstract primary-input sequence (depth {depth})"
                 ),
-            })
+            },
+            None,
+        )),
+        Verdict::Unknown { reason } if reason.starts_with("bound") || reason.contains("depth") => {
+            Ok((
+                CexConcretization::Spurious {
+                    reason: format!(
+                        "concrete model cannot violate property within {depth} steps under abstract primary-input sequence"
+                    ),
+                },
+                None,
+            ))
         }
         other => Err(format!(
             "concretize_cex: inconclusive BMC verdict on concrete model: {other:?}"

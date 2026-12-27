@@ -252,6 +252,8 @@ pub struct LowerKey {
     pub skip_initial_checks: bool,
     /// Whether 4-state `$isunknown` checks lower as constant false (`0`).
     pub isunknown_is_false: bool,
+    /// Effective `$isunknown(...)` lowering policy (`Reject`, `SvaTwoStateKnown`, or `AlwaysFalse`).
+    pub isunknown_mode: svlang::netlist::IsUnknownMode,
     /// Optional multiplier bit-width threshold above which multipliers are abstracted.
     pub bbox_mul_width: Option<u32>,
     /// Optional array word-count threshold above which arrays are abstracted.
@@ -392,7 +394,8 @@ impl CompiledDesign {
             black_box_modules: key.black_box_modules.clone(),
             black_box_instances: key.black_box_instances.clone(),
             skip_initial_checks: key.skip_initial_checks,
-            isunknown_is_false: key.isunknown_is_false,
+            isunknown_is_false: key.isunknown_mode == svlang::netlist::IsUnknownMode::AlwaysFalse,
+            isunknown_mode: key.isunknown_mode,
             bbox_mul_width: key.bbox_mul_width,
             bbox_array_words: key.bbox_array_words,
             bbox_array_bits: key.bbox_array_bits,

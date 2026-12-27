@@ -1,6 +1,6 @@
 //! Independent UNSAFE counterexample search and un-preprocessed AIG replay.
 
-use super::{cone, Enc};
+use super::{cone, cone_for_bads, Enc};
 use informal_aig::{is_neg, var, Aig, Init, Lit, Node};
 use informal_sat::{Answer, Sat};
 use std::collections::HashMap;
@@ -81,6 +81,75 @@ pub fn find_unsafe(
     Ok(trace)
 }
 
+/// Like [`find_unsafe`], targeting specifically `g.bads[bad_idx]` at `depth`
+/// and verifying via [`replay_unsafe_target`].
+pub fn find_unsafe_target(
+    g: &Aig,
+    bad_idx: usize,
+    depth: usize,
+    new_sat: &dyn Fn() -> Box<dyn Sat>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Trace, String> {
+    let Some(&target_bad) = g.bads.get(bad_idx) else {
+        return Err(format!("bad index {bad_idx} out of range"));
+    };
+    let cone = cone_for_bads(g, &[target_bad], &[], &[]);
+    let mut e = Enc::new(new_sat());
+    let mut frames = vec![e.frame(g, &cone, None)];
+    e.init(g, &cone, &frames[0]);
+    for k in 0..=depth {
+        if stop() {
+            return Err("unsafe check stopped".into());
+        }
+        if k > 0 {
+            let f = e.step(g, &cone, &frames[k - 1]);
+            frames.push(f);
+        }
+        e.constraints(g, &frames[k]);
+    }
+    let bad = frames[depth].lit(target_bad);
+    match e.sat.solve(&[bad]) {
+        Answer::Sat => {}
+        Answer::Unsat => {
+            return Err(format!(
+                "unsafe fails: no counterexample of depth {depth} for bad[{bad_idx}]"
+            ));
+        }
+        Answer::Unknown => return Err("unsafe check stopped".into()),
+    }
+    let val = |e: &Enc, x: i32| -> bool {
+        match x {
+            0 | -1 => false,
+            1 => true,
+            x => e.sat.value(x),
+        }
+    };
+    let inputs: Vec<Vec<bool>> = frames
+        .iter()
+        .map(|f| {
+            g.inputs
+                .iter()
+                .map(|&i| cone[var(i) as usize] && val(&e, f.0[var(i) as usize]))
+                .collect()
+        })
+        .collect();
+    let mut init: Vec<bool> = g
+        .latches
+        .iter()
+        .map(|l| match l.init {
+            Init::Zero => false,
+            Init::One => true,
+            Init::Free | Init::Expr(_) => {
+                cone[var(l.lit) as usize] && val(&e, frames[0].0[var(l.lit) as usize])
+            }
+        })
+        .collect();
+    populate_out_of_cone_init_exprs(g, &cone, &mut init, &inputs[0]);
+    let trace = Trace { init, inputs };
+    replay_unsafe_target(g, bad_idx, depth, &trace)?;
+    Ok(trace)
+}
+
 /// Evaluate frame-0 `Init::Expr` latches that sit outside the SAT cone so the
 /// extracted `Trace` satisfies every latch initializer on the full un-sliced AIG.
 fn populate_out_of_cone_init_exprs(g: &Aig, cone: &[bool], init: &mut [bool], in0: &[bool]) {
@@ -151,9 +220,38 @@ pub fn replay_unsafe(g: &Aig, depth: usize, trace: &Trace) -> Result<(), String>
     replay_unsafe_bad(g, depth, trace).map(|_| ())
 }
 
+/// Simulate `trace` through `g` for frames `0..=depth`, verifying initial values,
+/// all constraints in every frame, and specifically `g.bads[bad_idx]` at `depth`.
+pub fn replay_unsafe_target(
+    g: &Aig,
+    bad_idx: usize,
+    depth: usize,
+    trace: &Trace,
+) -> Result<(), String> {
+    let Some(&target_bad) = g.bads.get(bad_idx) else {
+        return Err(format!("bad index {bad_idx} out of range"));
+    };
+    let v = replay_simulate(g, depth, trace)?;
+    if v[var(target_bad) as usize] ^ is_neg(target_bad) {
+        Ok(())
+    } else {
+        Err(format!(
+            "unsafe fails: simulated trace does not reach bad[{bad_idx}] at frame {depth}"
+        ))
+    }
+}
+
 /// [`replay_unsafe`], returning the index of the first bad output that is
 /// true in frame `depth`.
 pub fn replay_unsafe_bad(g: &Aig, depth: usize, trace: &Trace) -> Result<usize, String> {
+    let v = replay_simulate(g, depth, trace)?;
+    g.bads
+        .iter()
+        .position(|&b| v[var(b) as usize] ^ is_neg(b))
+        .ok_or_else(|| "unsafe fails: simulated trace does not reach a bad state".into())
+}
+
+fn replay_simulate(g: &Aig, depth: usize, trace: &Trace) -> Result<Vec<bool>, String> {
     if trace.inputs.len() <= depth || trace.init.len() != g.latches.len() {
         return Err("unsafe fails: trace has the wrong shape".into());
     }
@@ -229,8 +327,5 @@ pub fn replay_unsafe_bad(g: &Aig, depth: usize, trace: &Trace) -> Result<usize, 
             state[i] = lv(&v, l.next);
         }
     }
-    g.bads
-        .iter()
-        .position(|&b| lv(&v, b))
-        .ok_or_else(|| "unsafe fails: simulated trace does not reach a bad state".into())
+    Ok(v)
 }

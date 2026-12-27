@@ -9,6 +9,7 @@ mod setup;
 
 pub use analysis::{blackbox_assistant, format_bbox_advice, format_complexity, fv_complexity};
 pub use counter_abs::{apply_counter_abstractions, format_abstractions};
+pub(crate) use memory_abs::concretize_cex_with_witness;
 pub use memory_abs::{
     apply_memory_abstractions, concretize_cex_on_concrete_model, format_memory_abstractions,
 };

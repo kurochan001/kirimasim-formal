@@ -133,18 +133,47 @@ pub(crate) fn verify_lasso(
     }
     informal_aig::l2s::check_lasso(raw_g, prop_idx, raw_init, raw_inputs, start).ok()?;
 
+    // Rotate the loop start to a step inside `start..end` where `l2s::to_safety`'s
+    // canonical capture restriction holds, so `certify::replay_unsafe` on `orig`
+    // succeeds even when the discovered lasso started on a non-canonical step.
+    let mut state = raw_init.to_vec();
+    let mut rot_step: Option<usize> = None;
+    for (t, step_in) in raw_inputs.iter().enumerate() {
+        let vals = informal_aig::l2s::eval(raw_g, &state, step_in);
+        if t >= start
+            && rot_step.is_none()
+            && informal_aig::l2s::capture_restriction_holds(raw_g, &vals)
+        {
+            rot_step = Some(t);
+        }
+        state = raw_g
+            .latches
+            .iter()
+            .map(|l| lit_val(&vals, l.next))
+            .collect();
+    }
+    let (eff_inputs, eff_start): (Vec<Vec<bool>>, usize) = match rot_step {
+        Some(t_rot) if t_rot > start => {
+            let mut ext = raw_inputs.to_vec();
+            ext.extend_from_slice(&raw_inputs[start..t_rot]);
+            (ext, t_rot)
+        }
+        _ => (raw_inputs.to_vec(), start),
+    };
+    let eff_end = eff_inputs.len();
+
     let mut orig_init = raw_init.to_vec();
     orig_init.resize(orig.latches.len(), false);
-    let mut orig_inputs: Vec<Vec<bool>> = Vec::with_capacity(end + 1);
-    for (step, row) in raw_inputs.iter().enumerate() {
+    let mut orig_inputs: Vec<Vec<bool>> = Vec::with_capacity(eff_end + 1);
+    for (step, row) in eff_inputs.iter().enumerate() {
         let mut r = row.clone();
         if orig.inputs.len() > raw_g.inputs.len() {
-            r.push(step == start);
+            r.push(step == eff_start);
             r.resize(orig.inputs.len(), false);
         }
         orig_inputs.push(r);
     }
-    let mut close_in = raw_inputs[start].clone();
+    let mut close_in = eff_inputs[eff_start].clone();
     if orig.inputs.len() > raw_g.inputs.len() {
         close_in.push(false);
         close_in.resize(orig.inputs.len(), false);
@@ -156,11 +185,11 @@ pub(crate) fn verify_lasso(
         inputs: orig_inputs,
     };
     if std::env::var_os("INFORMAL_NO_CERT").is_none()
-        && certify::replay_unsafe(orig, end, &tr).is_err()
+        && certify::replay_unsafe(orig, eff_end, &tr).is_err()
     {
         return None;
     }
-    let w = format_named_witness(orig, &tr, end);
+    let w = format_named_witness(orig, &tr, eff_end);
     let cert = Certificate::Trace {
         init: informal_engine::certificate::bits(tr.init),
         inputs: tr
@@ -171,7 +200,7 @@ pub(crate) fn verify_lasso(
     };
     Some((
         Verdict::Unsafe {
-            depth: Some(end as u32),
+            depth: Some(eff_end as u32),
         },
         Some(cert),
         Some(w),

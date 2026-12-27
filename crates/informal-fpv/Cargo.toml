@@ -21,6 +21,7 @@ informal-app-conn.workspace = true
 [dev-dependencies]
 anyhow.workspace = true
 informal-engine.workspace = true
+informal-ir.workspace = true
 informal-aig.workspace = true
 informal-bmc.workspace = true
 informal-svlang.workspace = true

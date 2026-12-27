@@ -309,6 +309,8 @@ pub struct LowerOpts {
     pub skip_initial_checks: bool,
     /// Lower `$isunknown` as constant `0` and `===`/`!==` against X/Z literals as `0`/`1`.
     pub isunknown_is_false: bool,
+    /// Reject all 4-state `$isunknown` calls in 2-state, including inside SVA properties.
+    pub strict_isunknown: bool,
     /// Reject all 4-state `===`/`!==` comparisons instead of lowering known-operand ones in 2-state.
     pub strict_case_eq: bool,
     /// Lower X/Z constant bits as `0` instead of fresh free inputs.
@@ -333,6 +335,7 @@ pub fn run_lower(opts: LowerOpts) -> anyhow::Result<()> {
             .collect(),
         skip_initial_checks: opts.skip_initial_checks,
         isunknown_is_false: opts.isunknown_is_false,
+        strict_isunknown: opts.strict_isunknown,
         strict_case_eq: opts.strict_case_eq,
         x_is_zero: opts.x_zero,
         ..Default::default()

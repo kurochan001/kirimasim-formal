@@ -126,7 +126,7 @@ fn capabilities_advertise_lemma_sharing_accurately() {
             | "informal-gla"
             | "informal-ic3-inn"
             | "informal-imc" => (true, true),
-            "informal-kind" => (false, true),
+            "informal-kind" | "informal-klive" | "informal-rlive" => (false, true),
             "informal-bcar" | "informal-bdd" => (true, false),
             _ => (false, false),
         }

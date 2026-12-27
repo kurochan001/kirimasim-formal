@@ -20,11 +20,13 @@
 //!    verifying every `Safe` invariant via `certify::check` and every `Unsafe`
 //!    lasso via `l2s::check_lasso` + `certify::replay_unsafe`.
 
+use crate::klive_aig::{build_klive_aig, try_prove_contiguous_streak};
 use crate::lasso::{prove_raw_safety_bads, try_extract_counterexample};
-use informal_aig::{neg, var, Aig, Init, Lit, FALSE, TRUE};
+use informal_aig::{Init, FALSE};
 use informal_bmc::unroll::Unroll;
 use informal_bmc::{
-    certify, ic3, invariant, report_certificate, result, solver, unknown, Checked, FORMATS,
+    certify, ic3, report_certificate, result, seed_raw_aig_from_hub, solver, unknown, Checked,
+    FORMATS,
 };
 use informal_engine::{
     Capabilities, CheckRequest, Effort, Engine, EngineDomain, EngineKind, EngineResult, Progress,
@@ -36,319 +38,6 @@ use std::time::{Duration, Instant};
 /// Claessen–Sörensson `k`-liveness and certified one-shot streak engine
 /// (`informal-klive`).
 pub struct KLive;
-
-fn or(g: &mut Aig, a: Lit, b: Lit) -> Lit {
-    neg(g.and(neg(a), neg(b)))
-}
-
-/// Build the `k`-liveness safety AIG for bound `k` from `raw_g`.
-/// Keeps `raw_g.bads` first, then appends one counter-overflow `bad` per
-/// justice property in `raw_g.justice`. Adds zero new primary inputs.
-fn build_klive_aig(raw_g: &Aig, k: u32) -> Aig {
-    let mut g = raw_g.clone();
-    let justice = std::mem::take(&mut g.justice);
-    let fairness = std::mem::take(&mut g.fairness);
-
-    for conds in &justice {
-        let all: Vec<Lit> = conds.iter().chain(&fairness).copied().collect();
-        let hit = match all.as_slice() {
-            [] => TRUE,
-            [single] => *single,
-            many => {
-                let seen: Vec<Lit> = (0..many.len()).map(|_| g.latch(Init::Zero)).collect();
-                let now: Vec<Lit> = seen
-                    .iter()
-                    .zip(many)
-                    .map(|(&s, &c)| or(&mut g, s, c))
-                    .collect();
-                let mut all_now = TRUE;
-                for &n in &now {
-                    all_now = g.and(all_now, n);
-                }
-                let keep_round = neg(all_now);
-                for (&s, &n) in seen.iter().zip(&now) {
-                    let nxt = g.and(keep_round, n);
-                    g.set_next(s, nxt);
-                }
-                all_now
-            }
-        };
-
-        let cnt_bad = if k == 0 {
-            hit
-        } else {
-            let w = (u32::BITS - k.leading_zeros()) as usize;
-            let cnt: Vec<Lit> = (0..w).map(|_| g.latch(Init::Zero)).collect();
-            let mut at_k = TRUE;
-            for (b, &cb) in cnt.iter().enumerate() {
-                let bit_lit = if (k >> b) & 1 == 1 { cb } else { neg(cb) };
-                at_k = g.and(at_k, bit_lit);
-            }
-            let overflow = g.and(at_k, hit);
-            let inc = g.and(hit, neg(at_k));
-            let mut carry = inc;
-            for &cb in &cnt {
-                let nxt = g.xor(cb, carry);
-                carry = g.and(cb, carry);
-                g.set_next(cb, nxt);
-            }
-            overflow
-        };
-        g.bads.push(cnt_bad);
-    }
-    g
-}
-
-fn verify_no_streak_with_inv(
-    raw_g: &Aig,
-    raw_inv: &[certify::Clause],
-    h: Lit,
-    depth: usize,
-    ctx: &RunContext,
-) -> Result<(), String> {
-    use informal_aig::{is_neg, Node};
-    if !raw_inv.is_empty() {
-        let mut rg_only = raw_g.clone();
-        rg_only.bads.clear();
-        rg_only.justice.clear();
-        rg_only.fairness.clear();
-        certify::check(&rg_only, raw_inv, &|| solver(ctx))?;
-    }
-
-    let mut sat = solver(ctx);
-    sat.reserve(1);
-    let tru: informal_sat::Lit = 1;
-    sat.add_clause(&[tru]);
-    let mut next_v: informal_sat::Lit = 2;
-    let mut prev_frame: Vec<informal_sat::Lit> = Vec::new();
-    let map_lit = |frame: &[informal_sat::Lit], l: Lit| -> informal_sat::Lit {
-        let v = frame[var(l) as usize];
-        if is_neg(l) {
-            -v
-        } else {
-            v
-        }
-    };
-    for f in 0..=depth {
-        if ctx.should_stop() {
-            return Err("streak certificate check stopped".into());
-        }
-        sat.reserve(raw_g.nodes.len() as i32);
-        let mut cur = vec![0; raw_g.nodes.len()];
-        let mut li = 0usize;
-        for (vi, node) in raw_g.nodes.iter().enumerate() {
-            cur[vi] = match *node {
-                Node::Const => -tru,
-                Node::Input => {
-                    let v = next_v;
-                    next_v += 1;
-                    v
-                }
-                Node::Latch => {
-                    let latch = &raw_g.latches[li];
-                    li += 1;
-                    if f == 0 {
-                        let v = next_v;
-                        next_v += 1;
-                        v
-                    } else {
-                        map_lit(&prev_frame, latch.next)
-                    }
-                }
-                Node::And(a, b) => {
-                    let v = next_v;
-                    next_v += 1;
-                    let (sa, sb) = (map_lit(&cur, a), map_lit(&cur, b));
-                    sat.add_clause(&[-v, sa]);
-                    sat.add_clause(&[-v, sb]);
-                    sat.add_clause(&[v, -sa, -sb]);
-                    v
-                }
-            };
-        }
-        if f == 0 {
-            for cl in raw_inv {
-                let sat_cl: Vec<informal_sat::Lit> = cl.iter().map(|&l| map_lit(&cur, l)).collect();
-                sat.add_clause(&sat_cl);
-            }
-        }
-        for &c in &raw_g.constraints {
-            sat.add_clause(&[map_lit(&cur, c)]);
-        }
-        sat.add_clause(&[map_lit(&cur, h)]);
-        prev_frame = cur;
-    }
-    match sat.solve(&[]) {
-        Answer::Unsat => Ok(()),
-        Answer::Unknown => Err("streak certificate check stopped".into()),
-        Answer::Sat => Err("streak certificate failed: trajectory exists".into()),
-    }
-}
-
-fn try_prove_contiguous_streak(raw_g: &Aig, h: Lit, ctx: &RunContext) -> bool {
-    let mut g_re = raw_g.clone();
-    g_re.bads.clear();
-    g_re.justice.clear();
-    g_re.fairness.clear();
-    let ever_h = g_re.latch(Init::Zero);
-    let dropped = g_re.latch(Init::Zero);
-    let next_ever = or(&mut g_re, ever_h, h);
-    let fell = g_re.and(ever_h, neg(h));
-    let next_dropped = or(&mut g_re, dropped, fell);
-    g_re.set_next(ever_h, next_ever);
-    g_re.set_next(dropped, next_dropped);
-    let reenter = g_re.and(dropped, h);
-    g_re.bads.push(reenter);
-
-    let (simp, _, map, _) = informal_aig::preprocess::simplify_maps(&g_re);
-    let mut raw_inv: Vec<certify::Clause> = Vec::new();
-    if simp.bads.iter().all(|&b| b == FALSE) {
-        if std::env::var_os("INFORMAL_NO_CERT").is_none() {
-            let Ok(inv) = certify::lift(&g_re, &map, &simp, &[]) else {
-                return false;
-            };
-            if certify::check(&g_re, &inv, &|| solver(ctx)).is_err() {
-                return false;
-            }
-        }
-    } else {
-        let mut rctx = ctx.clone();
-        let left = ctx.deadline.saturating_duration_since(Instant::now());
-        rctx.deadline = Instant::now() + (left / 6).min(Duration::from_millis(600));
-
-        let mut seed_cubes: Vec<ic3::Cube> = Vec::new();
-        let cand_latches: Vec<(Lit, bool)> = simp
-            .latches
-            .iter()
-            .rev()
-            .filter_map(|l| match l.init {
-                Init::Zero => Some((l.lit, false)),
-                Init::One => Some((l.lit, true)),
-                _ => None,
-            })
-            .take(16)
-            .collect();
-        let mut cands: Vec<ic3::Cube> = Vec::new();
-        for &(lit, init_one) in &cand_latches {
-            cands.push(vec![if init_one { neg(lit) } else { lit }]);
-        }
-        for i in 0..cand_latches.len() {
-            for j in (i + 1)..cand_latches.len() {
-                let (li, ii) = cand_latches[i];
-                let (lj, ij) = cand_latches[j];
-                for &a in &[li, neg(li)] {
-                    let a_at_init = if a == li { ii } else { !ii };
-                    for &b in &[lj, neg(lj)] {
-                        let b_at_init = if b == lj { ij } else { !ij };
-                        if !(a_at_init && b_at_init) {
-                            let mut cube = if a < b { vec![a, b] } else { vec![b, a] };
-                            cube.dedup();
-                            cands.push(cube);
-                        }
-                    }
-                }
-            }
-        }
-        if !cands.is_empty() {
-            if let Some(core) = invariant::houdini(&simp, cands, || solver(&rctx), &rctx) {
-                seed_cubes = core;
-            }
-        }
-
-        let c_make = rctx.clone();
-        let cfg = ic3::Config {
-            houdini_every: 4,
-            ..ic3::Config::default()
-        };
-        let Some(mut ic3) = ic3::Ic3::with_config(&simp, Box::new(move || solver(&c_make)), cfg)
-        else {
-            return false;
-        };
-        if !seed_cubes.is_empty() {
-            ic3.assume_invariant(seed_cubes);
-        }
-        if ic3.check(&rctx) != Verdict::Safe {
-            return false;
-        }
-        let Some(lemmas) = ic3.invariant() else {
-            return false;
-        };
-        let Ok(inv) = certify::lift(&g_re, &map, &simp, &lemmas) else {
-            return false;
-        };
-        if std::env::var_os("INFORMAL_NO_CERT").is_none()
-            && certify::check(&g_re, &inv, &|| solver(ctx)).is_err()
-        {
-            return false;
-        }
-        let raw_vars: std::collections::HashSet<u32> =
-            raw_g.latches.iter().map(|l| var(l.lit)).collect();
-        let cand: Vec<certify::Clause> = inv
-            .into_iter()
-            .filter(|c| c.iter().all(|&l| raw_vars.contains(&var(l))))
-            .collect();
-        if !cand.is_empty() {
-            let mut rg_only = raw_g.clone();
-            rg_only.bads.clear();
-            rg_only.justice.clear();
-            rg_only.fairness.clear();
-            if certify::check(&rg_only, &cand, &|| solver(ctx)).is_ok() {
-                raw_inv = cand;
-            }
-        }
-    }
-
-    let mut streak_g = raw_g.clone();
-    streak_g.bads.clear();
-    streak_g.justice.clear();
-    streak_g.fairness.clear();
-    streak_g.constraints.push(h);
-
-    let mut sctx = ctx.clone();
-    let left = ctx.deadline.saturating_duration_since(Instant::now());
-    sctx.deadline = Instant::now() + (left / 2).max(Duration::from_millis(500));
-    let mut u = Unroll::new(&streak_g, solver(&sctx), true);
-    let mut next_check: usize = 0;
-    let max_streak: usize = 16_384;
-    for f in 0..=max_streak {
-        if sctx.should_stop() {
-            return false;
-        }
-        u.add_frame();
-        if f == 0 {
-            for cl in &raw_inv {
-                let sat_cl: Vec<informal_sat::Lit> = cl.iter().map(|&l| u.lit(0, l)).collect();
-                u.sat.add_clause(&sat_cl);
-            }
-        }
-        if f == next_check || f == max_streak {
-            ctx.report(Progress {
-                engine: "informal-klive".into(),
-                bound: Some(f as u32),
-                note: format!("streak bound {f}"),
-                output: None,
-            });
-            match u.sat.solve(&[]) {
-                Answer::Unsat => {
-                    if std::env::var_os("INFORMAL_NO_CERT").is_none()
-                        && verify_no_streak_with_inv(raw_g, &raw_inv, h, f, ctx).is_err()
-                    {
-                        return false;
-                    }
-                    return true;
-                }
-                Answer::Unknown => return false,
-                Answer::Sat => {}
-            }
-            next_check = if next_check < 15 {
-                next_check * 2 + 3
-            } else {
-                (next_check * 2 + 1).min(max_streak)
-            };
-        }
-    }
-    false
-}
 
 impl Engine for KLive {
     fn name(&self) -> &str {
@@ -366,6 +55,7 @@ impl Engine for KLive {
             min_effort: Effort::Low,
             // Emits `Certificate::Trace` on `Unsafe`, but `Safe` returns `certificate: None`.
             certifies: false,
+            lemma_import: true,
             ..Default::default()
         }
     }
@@ -585,6 +275,11 @@ impl Engine for KLive {
                     t0,
                 ));
             };
+            let hub_cubes =
+                seed_raw_aig_from_hub(&klive_g, &simp, &map, &slice, Duration::from_millis(250));
+            if !hub_cubes.is_empty() {
+                ic3.assume_invariant(hub_cubes);
+            }
 
             let v = ic3.check(&slice);
             match v {
@@ -748,6 +443,133 @@ mod tests {
 ";
         let r = run_btor2("deep-70", deep_bad);
         assert_eq!(r.verdict, Verdict::Unsafe { depth: Some(70) });
+        assert!(r.certificate.is_some());
+    }
+
+    #[test]
+    fn klive_clock_phase_round_robin_and_lemma_hub_seeding_safe_and_cex() {
+        if informal_sat::Cadical::signature().is_none() {
+            return;
+        }
+        // 1. Multi-clock `informal_clock_phase` (mod 4) with Safe recurring justice:
+        //    `cnt` increments at phase==1 up to 8 then saturates; justice asks for
+        //    `(cnt < 8) && (phase == 1)` infinitely often -> Safe.
+        let phase_safe = "\
+1 sort bitvec 2
+2 sort bitvec 4
+3 sort bitvec 1
+4 zero 1
+5 one 1
+6 state 1 informal_clock_phase
+7 init 1 6 4
+8 add 1 6 5
+9 next 1 6 8
+10 eq 3 6 5
+11 zero 2
+12 one 2
+13 constd 2 8
+14 state 2 cnt
+15 init 2 14 11
+16 ult 3 14 13
+17 and 3 10 16
+18 add 2 14 12
+19 ite 2 17 18 14
+20 next 2 14 19
+21 justice 1 17 j_phase_safe
+";
+        let r_ps = run_btor2("phase-safe", phase_safe);
+        assert_eq!(r_ps.verdict, Verdict::Safe);
+
+        // 2. Multi-clock `informal_clock_phase` (mod 4) with Counterexample where
+        //    justice holds ONLY at phase == 1 (disjoint from phase == 0!):
+        //    must still find a verified lasso (`verify_lasso` rotates to phase == 0).
+        let phase_cex = "\
+1 sort bitvec 2
+2 sort bitvec 1
+3 zero 1
+4 one 1
+5 state 1 informal_clock_phase
+6 init 1 5 3
+7 add 1 5 4
+8 next 1 5 7
+9 eq 2 5 4
+10 justice 1 9 j_phase_cex
+";
+        let r_pc = run_btor2("phase-cex", phase_cex);
+        assert!(
+            matches!(r_pc.verdict, Verdict::Unsafe { .. }),
+            "expected verified lasso on disjoint-phase liveness, got {r_pc:?}"
+        );
+        assert!(r_pc.certificate.is_some());
+        assert!(r_pc.witness.is_some());
+
+        // 3. LemmaHub seeding into KLive (and RLive): publish a true standing invariant
+        //    `!bad_bit` (plus one bogus false clause that Houdini MUST reject!) and
+        //    confirm `hub.stats().accepted >= 1` and `rejected >= 1`.
+        let dir = std::env::temp_dir().join(format!("informal-klive-hub-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub_live.btor2");
+        std::fs::write(&path, phase_safe).unwrap();
+        let hub = std::sync::Arc::new(informal_engine::LemmaHub::new());
+        let pub_id = hub.next_publisher_id();
+        // True invariant: `!cnt[3] || !cnt[0]` (cnt <= 8, so bit 3 & bit 0 can never both be 1).
+        hub.publish(informal_engine::SharedLemma {
+            design_hash: 0,
+            property_hash: 0,
+            scope: informal_engine::LemmaScope::Standing,
+            clause: vec![
+                (informal_engine::LatchKey::symbol("cnt", 0), true),
+                (informal_engine::LatchKey::symbol("cnt", 3), true),
+            ],
+            source: "test".into(),
+            publisher_id: pub_id,
+        });
+        // False candidate: `!cnt[0]` (fails at cnt == 1 -> MUST be rejected by Houdini).
+        hub.publish(informal_engine::SharedLemma {
+            design_hash: 0,
+            property_hash: 0,
+            scope: informal_engine::LemmaScope::Standing,
+            clause: vec![(informal_engine::LatchKey::symbol("cnt", 0), true)],
+            source: "test".into(),
+            publisher_id: pub_id,
+        });
+        let req = CheckRequest::new(path, ModelFormat::Btor2, Duration::from_secs(30));
+        let mut ctx = RunContext::new(req.timeout);
+        ctx.lemma_hub = Some(hub.clone());
+        let r_hub = KLive.check(&req, &ctx).unwrap();
+        assert_eq!(r_hub.verdict, Verdict::Safe);
+        let st = hub.stats();
+        assert!(st.accepted >= 1, "expected accepted standing lemma: {st:?}");
+        assert!(st.rejected >= 1, "expected rejected bogus lemma: {st:?}");
+        assert!(KLive.capabilities().lemma_import);
+        assert!(crate::RLive.capabilities().lemma_import);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn klive_rejects_stalling_input_gated_clock_phase_and_finds_lasso() {
+        if informal_sat::Cadical::signature().is_none() {
+            return;
+        }
+        // Input-gated `informal_clock_phase`: can advance to 1 and stall forever when `en == 0`.
+        // Justice asks for `phase == 1` infinitely often. `KLive` MUST reject `phase_zero`
+        // round-robin and find the real lasso (NEVER false `Safe`).
+        let stalling_phase = "\
+1 sort bitvec 1
+2 zero 1
+3 input 1 en
+4 state 1 informal_clock_phase
+5 init 1 4 2
+6 not 1 4
+7 ite 1 3 6 4
+8 next 1 4 7
+9 justice 1 4 j_stall
+";
+        let r = run_btor2("stall-phase", stalling_phase);
+        assert!(
+            matches!(r.verdict, Verdict::Unsafe { .. }),
+            "stalling input-gated clock_phase must yield Unsafe lasso, got {r:?}"
+        );
         assert!(r.certificate.is_some());
     }
 }

@@ -10,13 +10,15 @@
 //!   `informalw 1` named witness for bit-vector inputs and states.
 
 #[cfg(informal_bitwuzla)]
-use crate::ffi::{build_sorts, collect_state_map, unroll_step, Bz, UnrollCtx, T};
+use crate::ffi::{
+    build_sorts, collect_state_map, extract_named_witness, unroll_step, Bz, UnrollCtx, T,
+};
 #[cfg(informal_bitwuzla)]
 use crate::ic3sa::frame_env::FrameEnv;
 #[cfg(informal_bitwuzla)]
 use crate::ic3sa::wts::{Cube, Wts};
 #[cfg(informal_bitwuzla)]
-use informal_ir::{Model, Op, Sort};
+use informal_ir::{Model, Op};
 #[cfg(informal_bitwuzla)]
 use std::collections::HashMap;
 #[cfg(informal_bitwuzla)]
@@ -156,67 +158,10 @@ pub(crate) fn certify_cex(
     }
     match bz.solve(&[last_bad])? {
         10 => {
-            let witness = extract_named_witness(m, &bz, &frames, depth).ok();
+            let witness = extract_named_witness(m, &bz, &sorts, &init, &frames, depth).ok();
             Ok(CexCheck::Confirmed(witness))
         }
         20 => Ok(CexCheck::Spurious),
         _ => Ok(CexCheck::Stopped),
-    }
-}
-
-#[cfg(informal_bitwuzla)]
-fn extract_named_witness(
-    m: &Model,
-    bz: &Bz,
-    frames: &[HashMap<u32, T>],
-    depth: usize,
-) -> anyhow::Result<String> {
-    let mut s = format!("informalw 1\ndepth {depth}\ninit");
-    let f0 = frames
-        .first()
-        .ok_or_else(|| anyhow::anyhow!("empty witness frames"))?;
-    for l in m.with_op(Op::State) {
-        let Some(name) = l.symbol.as_deref() else {
-            continue;
-        };
-        let Some(Sort::BitVec(w)) = l.sort.and_then(|sid| m.sort(sid)) else {
-            continue;
-        };
-        let &term = f0
-            .get(&l.id)
-            .ok_or_else(|| anyhow::anyhow!("missing state term n{}", l.id))?;
-        let bits = bz.get_value_bits(term)?;
-        append_signal_bits(&mut s, name, w, &bits);
-    }
-    for (k, fk) in frames.iter().enumerate() {
-        s += &format!("\n@{k}");
-        for l in m.with_op(Op::Input) {
-            let Some(name) = l.symbol.as_deref() else {
-                continue;
-            };
-            let Some(Sort::BitVec(w)) = l.sort.and_then(|sid| m.sort(sid)) else {
-                continue;
-            };
-            let &term = fk
-                .get(&l.id)
-                .ok_or_else(|| anyhow::anyhow!("missing input term n{}", l.id))?;
-            let bits = bz.get_value_bits(term)?;
-            append_signal_bits(&mut s, name, w, &bits);
-        }
-    }
-    s.push('\n');
-    Ok(s)
-}
-
-#[cfg(informal_bitwuzla)]
-fn append_signal_bits(out: &mut String, name: &str, width: u32, msb_bits: &str) {
-    if width == 1 {
-        if let Some(ch) = msb_bits.chars().last() {
-            out.push_str(&format!(" {name}={ch}"));
-        }
-        return;
-    }
-    for (i, ch) in msb_bits.chars().rev().enumerate() {
-        out.push_str(&format!(" {name}[{i}]={ch}"));
     }
 }

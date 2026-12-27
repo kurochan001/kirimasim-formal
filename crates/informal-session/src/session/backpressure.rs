@@ -65,6 +65,112 @@ pub(super) fn budget_for(batch_deadline: Option<Instant>, cap: Duration) -> Opti
     }
 }
 
+/// Wall-clock time remaining until `batch_deadline` (saturating at zero).
+pub(super) fn remaining_batch(batch_deadline: Option<Instant>) -> Option<Duration> {
+    batch_deadline.map(|dl| dl.saturating_duration_since(Instant::now()))
+}
+
+/// Per-property timeout cap for Pass 1 (`Effort::Low` sweep).
+///
+/// When `total_budget` is configured, reserves ~25% of the total batch budget
+/// across all `n` targets (scaled by concurrent `workers`), clamped to
+/// `[150ms, 2s]` and bounded by `time_limit`. Otherwise preserves the
+/// single-property-limit heuristic `(time_limit / 10)` clamped to `[250ms, 2s]`.
+pub(super) fn pass1_sweep_cap(
+    total_budget: Option<Duration>,
+    time_limit: Duration,
+    n: usize,
+    workers: usize,
+) -> Duration {
+    match total_budget {
+        Some(total) => {
+            let w = workers.max(1) as u32;
+            let n = n.max(1) as u32;
+            let fair = total.saturating_mul(w) / n;
+            let floor = Duration::from_millis(150).min(fair.mul_f64(0.5));
+            let scaled = total.mul_f64(0.25).saturating_mul(w) / n;
+            scaled
+                .clamp(floor, Duration::from_secs(2))
+                .min(time_limit)
+        }
+        None => (time_limit / 10)
+            .max(Duration::from_millis(250).min(time_limit / 2))
+            .min(Duration::from_secs(2)),
+    }
+}
+
+/// Per-property timeout cap for Pass 2 (`Effort::Standard.min(self.effort)` medium pass).
+///
+/// When `rem_batch` is active, allocates ~45% of remaining batch budget across
+/// `pending` survivors (scaled by `workers`), clamped to `[2s, 20s]` and bounded
+/// by `time_limit`.
+pub(super) fn pass2_medium_cap(
+    rem_batch: Option<Duration>,
+    time_limit: Duration,
+    pending: usize,
+    workers: usize,
+) -> Duration {
+    match rem_batch {
+        Some(rem) => {
+            let w = workers.max(1) as u32;
+            let p = pending.max(1) as u32;
+            let fair = rem.saturating_mul(w) / p;
+            let floor = Duration::from_secs(2).min(fair.mul_f64(0.5));
+            let scaled = rem.mul_f64(0.45).saturating_mul(w) / p;
+            scaled
+                .clamp(floor, Duration::from_secs(20))
+                .min(time_limit)
+        }
+        None => (time_limit / 3)
+            .clamp(Duration::from_secs(2), Duration::from_secs(20))
+            .min(time_limit),
+    }
+}
+
+/// Fair-share per-property timeout cap for Pass 3 (`converge`) and constrained
+/// single-pass batches so one hard property cannot starve remaining survivors.
+pub(super) fn pass3_fair_cap(
+    rem_batch: Option<Duration>,
+    time_limit: Duration,
+    spent: Duration,
+    remaining_targets: usize,
+    workers: usize,
+) -> Duration {
+    let rem_prop = time_limit
+        .saturating_sub(spent)
+        .max(Duration::from_millis(50).min(time_limit));
+    match rem_batch {
+        Some(rem) => {
+            let share = rem.saturating_mul(workers.max(1) as u32)
+                / (remaining_targets.max(1) as u32);
+            share
+                .min(rem_prop)
+                .min(rem)
+                .max(Duration::from_millis(50).min(rem))
+        }
+        None => rem_prop,
+    }
+}
+
+/// Bounded timeout budget for environment consistency, precondition vacuity,
+/// and witness cover checks: at most `min(10s, total_time_limit / 10, time_limit)`
+/// intersected with remaining `batch_deadline`.
+pub(super) fn vacuity_budget(
+    total_time_limit: Option<Duration>,
+    time_limit: Duration,
+    batch_deadline: Option<Instant>,
+) -> Option<Duration> {
+    let base = match total_time_limit {
+        Some(t) => Duration::from_secs(10).min(t / 10),
+        None => Duration::from_secs(10),
+    }
+    .min(time_limit);
+    if base.is_zero() {
+        return None;
+    }
+    budget_for(batch_deadline, base)
+}
+
 /// Admission gate limiting concurrent target launches under memory pressure.
 pub(super) struct AdmissionGate {
     in_flight: Mutex<usize>,
@@ -201,5 +307,107 @@ mod tests {
             }
         });
         assert_eq!(peak.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn staged_budget_helpers_enforce_bounds_and_fair_share() {
+        // Pass 1: total_budget = 40s, n = 100, workers = 1 -> 10s/100 = 100ms -> clamped to 150ms.
+        assert_eq!(
+            pass1_sweep_cap(
+                Some(Duration::from_secs(40)),
+                Duration::from_secs(3600),
+                100,
+                1
+            ),
+            Duration::from_millis(150)
+        );
+        // Pass 1 without total_budget preserves existing heuristic.
+        assert_eq!(
+            pass1_sweep_cap(None, Duration::from_secs(3600), 10, 1),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            pass1_sweep_cap(None, Duration::from_secs(1), 10, 1),
+            Duration::from_millis(250)
+        );
+
+        // Pass 2: rem = 20s, pending = 3, workers = 1 -> 9s / 3 = 3s.
+        assert_eq!(
+            pass2_medium_cap(
+                Some(Duration::from_secs(20)),
+                Duration::from_secs(60),
+                3,
+                1
+            ),
+            Duration::from_secs(3)
+        );
+        // Pass 2 without rem_batch: (time_limit / 3) clamped to [2s, 20s].
+        assert_eq!(
+            pass2_medium_cap(None, Duration::from_secs(300), 5, 1),
+            Duration::from_secs(20)
+        );
+
+        // Pass 3: rem = 10s, 4 remaining targets, 1 worker -> 2.5s fair share (prevents starvation).
+        assert_eq!(
+            pass3_fair_cap(
+                Some(Duration::from_secs(10)),
+                Duration::from_secs(60),
+                Duration::from_secs(1),
+                4,
+                1
+            ),
+            Duration::from_millis(2500)
+        );
+        // Last survivor gets full remaining batch (capped by rem_prop).
+        assert_eq!(
+            pass3_fair_cap(
+                Some(Duration::from_secs(10)),
+                Duration::from_secs(60),
+                Duration::from_secs(1),
+                1,
+                1
+            ),
+            Duration::from_secs(10)
+        );
+
+        // Vacuity cap: min(10s, total/10, time_limit).
+        let dl = Instant::now() + Duration::from_secs(30);
+        let vb = vacuity_budget(
+            Some(Duration::from_secs(20)),
+            Duration::from_secs(3600),
+            Some(dl),
+        )
+        .unwrap();
+        assert_eq!(vb, Duration::from_secs(2));
+        let vb_unbounded =
+            vacuity_budget(None, Duration::from_secs(3600), None).unwrap();
+        assert_eq!(vb_unbounded, Duration::from_secs(10));
+        let expired = Instant::now() - Duration::from_millis(1);
+        assert!(vacuity_budget(
+            Some(Duration::from_secs(20)),
+            Duration::from_secs(60),
+            Some(expired)
+        )
+        .is_none());
+
+        // Tight total_time_limit floor scaling prevents Pass 1 / Pass 2 starvation
+        // when `n` is large relative to the batch budget.
+        let p1_tight = pass1_sweep_cap(
+            Some(Duration::from_secs(2)),
+            Duration::from_secs(60),
+            100,
+            1,
+        );
+        assert_eq!(p1_tight, Duration::from_millis(10));
+        assert!(p1_tight * 100 <= Duration::from_secs(2));
+
+        let p2_tight = pass2_medium_cap(
+            Some(Duration::from_secs(5)),
+            Duration::from_secs(60),
+            20,
+            1,
+        );
+        assert_eq!(p2_tight, Duration::from_millis(125));
+        assert!(p2_tight * 20 <= Duration::from_secs(5));
     }
 }

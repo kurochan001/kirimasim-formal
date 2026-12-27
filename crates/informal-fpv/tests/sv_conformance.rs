@@ -761,29 +761,25 @@ endmodule
         );
     }
 
-    // $isunknown and $countbits(x/z): fail-closed by default (D13), proven with `isunknown_is_false on`.
-    let sv_unk = dir.0.join("isunknown_check.sv");
-    std::fs::write(
-        &sv_unk,
-        r#"
-module isunknown_check (input logic clk, input logic [3:0] d);
-  a_known: assert property (@(posedge clk) !$isunknown(d));
-endmodule
-"#,
-    )
-    .unwrap();
-    if let Some(sh_d13) = make_shell(&dir, "work_unk_d13") {
-        let err = sh_d13
-            .eval(&format!(
-                "analyze -sv {{{}}}; elaborate -top isunknown_check; clock clk; prove -all",
-                sv_unk.display()
-            ))
-            .expect_err("expected D13 fail-closed rejection for $isunknown")
+    // $isunknown: SVA-only calls lower as 1'b0 by default in 2-state mode, rejected under
+    // `strict_isunknown on`; RTL datapath $isunknown fails closed by default unless `isunknown_is_false on`.
+    let sv_unk_sva = dir.0.join("isunknown_check.sv");
+    std::fs::write(&sv_unk_sva, "module isunknown_check (input logic clk, input logic [3:0] d);\n  a_known: assert property (@(posedge clk) !$isunknown(d));\nendmodule\n").unwrap();
+    if let Some(sh_strict) = make_shell(&dir, "work_unk_strict") {
+        let err = sh_strict
+            .eval(&format!("set_lowering strict_isunknown on; analyze -sv {{{}}}; elaborate -top isunknown_check; clock clk; prove -all", sv_unk_sva.display()))
+            .expect_err("expected strict_isunknown rejection for SVA $isunknown")
             .to_string();
-        assert!(
-            err.contains("$isunknown") && err.contains("isunknown_is_false"),
-            "{err}"
-        );
+        assert!(err.contains("$isunknown") && err.contains("isunknown_is_false"), "{err}");
+    }
+    let sv_unk_rtl = dir.0.join("isunknown_rtl.sv");
+    std::fs::write(&sv_unk_rtl, "module isunknown_rtl (input logic clk, input logic [3:0] d, output logic y);\n  assign y = $isunknown(d);\n  a_y0: assert property (@(posedge clk) !y);\nendmodule\n").unwrap();
+    if let Some(sh_rtl) = make_shell(&dir, "work_unk_rtl") {
+        sh_rtl.eval(&format!("analyze -sv {{{}}}; elaborate -top isunknown_rtl; clock clk; prove -all", sv_unk_rtl.display())).unwrap();
+        let s = sh_rtl.session.borrow();
+        let task_err = s.tasks[0].task_error.as_deref().expect("expected RTL datapath $isunknown task_error");
+        assert!(task_err.contains("$isunknown") && task_err.contains("isunknown_is_false"), "{task_err}");
+        assert!(matches!(s.props.iter().find(|p| p.name.ends_with("a_y0")).map(|p| &p.status), Some(Status::Error { .. })));
     }
     let sv_opt = dir.0.join("unk_opt_check.sv");
     std::fs::write(

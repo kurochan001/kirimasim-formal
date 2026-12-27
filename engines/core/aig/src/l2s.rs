@@ -49,6 +49,162 @@ fn same(g: &mut Aig, a: Lit, b: Lit) -> Lit {
     or(g, x, y)
 }
 
+/// Extract the base name of a latch symbol, stripping any trailing `[bit]` index.
+fn strip_bit_index(name: &str) -> &str {
+    if let Some(open) = name.strip_suffix(']').and_then(|s| s.rfind('[')) {
+        if name[open + 1..name.len() - 1]
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            && open + 1 < name.len() - 1
+        {
+            return &name[..open];
+        }
+    }
+    name
+}
+
+/// Detect and mathematically verify a top-level cyclic `<prefix>_clock_phase`
+/// counter in `g`:
+/// 1. All matched latches share a single top-level base name (no `.`),
+///    initialize to `Init::Zero`, and have total width `1..=16` bits.
+/// 2. The combinational cone of `l.next` for every matched latch contains ONLY
+///    `Node::Const` and those matched latches (zero primary inputs, zero other
+///    latches).
+/// 3. Deterministic simulation from all-zeros returns to all-zeros within
+///    `4096` steps without repeating any non-zero state first.
+///
+/// When non-empty, `phase == 0` is mathematically guaranteed to hold infinitely
+/// often on every infinite trace regardless of inputs, constraints, or fairness.
+pub fn verified_cyclic_clock_phase_latches(g: &Aig) -> Vec<Lit> {
+    let mut base_name: Option<String> = None;
+    let mut lits = Vec::new();
+    let mut nexts = Vec::new();
+    for l in &g.latches {
+        let Some(name) = g.names.get(&var(l.lit)) else {
+            continue;
+        };
+        let base = strip_bit_index(name);
+        if base.contains('.') || !base.ends_with("_clock_phase") {
+            continue;
+        }
+        if l.init != Init::Zero {
+            return Vec::new();
+        }
+        match &base_name {
+            None => base_name = Some(base.to_string()),
+            Some(existing) if existing != base => return Vec::new(),
+            Some(_) => {}
+        }
+        lits.push(l.lit);
+        nexts.push(l.next);
+    }
+    let width = lits.len();
+    if width == 0 || width > 16 {
+        return Vec::new();
+    }
+
+    // Map each candidate phase latch variable to its bit index `0..width`.
+    let mut phase_bit: std::collections::HashMap<u32, usize> =
+        std::collections::HashMap::with_capacity(width);
+    for (idx, &lit) in lits.iter().enumerate() {
+        phase_bit.insert(var(lit), idx);
+    }
+
+    // Walk the combinational cone of every candidate `next` literal and reject
+    // if any leaf is a primary input or any non-phase latch.
+    let mut visited = vec![false; g.nodes.len()];
+    let mut stack: Vec<u32> = nexts.iter().map(|&l| var(l)).collect();
+    let mut cone_nodes: Vec<u32> = Vec::new();
+    while let Some(v) = stack.pop() {
+        let vi = v as usize;
+        if vi >= g.nodes.len() || visited[vi] {
+            continue;
+        }
+        visited[vi] = true;
+        match g.nodes[vi] {
+            Node::Const => {}
+            Node::Latch if phase_bit.contains_key(&v) => {}
+            Node::And(a, b) => {
+                cone_nodes.push(v);
+                stack.push(var(a));
+                stack.push(var(b));
+            }
+            Node::Input | Node::Latch => return Vec::new(),
+        }
+    }
+    // Topological order: AIG `And` node indices are strictly greater than their fanins.
+    cone_nodes.sort_unstable();
+
+    // Deterministically simulate from all-zeros up to 4096 steps.
+    const MAX_PERIOD: usize = 4096;
+    let mut vals = vec![false; g.nodes.len()];
+    let mut state: u16 = 0;
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(0u16);
+    for _ in 0..MAX_PERIOD {
+        for (bit, &lit) in lits.iter().enumerate() {
+            vals[var(lit) as usize] = ((state >> bit) & 1) == 1;
+        }
+        for &v in &cone_nodes {
+            if let Node::And(a, b) = g.nodes[v as usize] {
+                let va = vals[var(a) as usize] ^ is_neg(a);
+                let vb = vals[var(b) as usize] ^ is_neg(b);
+                vals[v as usize] = va && vb;
+            }
+        }
+        let mut next_state: u16 = 0;
+        for (bit, &nl) in nexts.iter().enumerate() {
+            if vals[var(nl) as usize] ^ is_neg(nl) {
+                next_state |= 1u16 << bit;
+            }
+        }
+        if next_state == 0 {
+            return lits;
+        }
+        if !seen.insert(next_state) {
+            // Reached a non-zero cycle without ever returning to all-zeros.
+            return Vec::new();
+        }
+        state = next_state;
+    }
+    Vec::new()
+}
+
+/// Build `phase_zero = ∧_b !phase[b]` in `g` when `g` has a verified autonomous
+/// cyclic `<prefix>_clock_phase` phase counter.
+pub fn build_clock_phase_zero(g: &mut Aig) -> Option<Lit> {
+    let phase_lits = verified_cyclic_clock_phase_latches(g);
+    if phase_lits.is_empty() {
+        return None;
+    }
+    let mut pz = crate::TRUE;
+    for l in phase_lits {
+        pz = g.and(pz, neg(l));
+    }
+    Some(pz)
+}
+
+/// Evaluate whether the canonical loop-capture restriction used by [`to_safety`]
+/// holds for variable valuation `vals` of the pre-[`to_safety`] model `raw_g`.
+///
+/// Always returns `true` when [`to_safety`] applies no capture restriction.
+pub fn capture_restriction_holds(raw_g: &Aig, vals: &[bool]) -> bool {
+    let lit = |l: Lit| vals[var(l) as usize] ^ is_neg(l);
+    let phase_lits = verified_cyclic_clock_phase_latches(raw_g);
+    if !phase_lits.is_empty() {
+        return phase_lits.iter().all(|&l| !lit(l));
+    }
+    if let Some(&f0) = raw_g.fairness.first() {
+        return lit(f0);
+    }
+    if raw_g.justice.len() == 1 {
+        if let Some(&j0) = raw_g.justice[0].first() {
+            return lit(j0);
+        }
+    }
+    true
+}
+
 /// Replace every justice property of `g` (with its fairness conditions) by
 /// a `bad`, appended after the bads the model already has, in order. A
 /// model with no justice property is left as it is, apart from fairness
@@ -59,14 +215,42 @@ pub fn to_safety(g: &mut Aig) {
     if justice.is_empty() {
         return;
     }
+    let phase_zero = build_clock_phase_zero(g);
+    // Sound loop-capture restriction:
+    // - If a periodic `<prefix>_clock_phase` counter is present (and cannot stall),
+    //   capture the loop start only at `phase == 0` (collapsing all shadow phase
+    //   latches to 0 and restricting capture to 1 per LCM super-cycle).
+    // - Otherwise, restrict capture to a canonical fairness/justice condition
+    //   that holds infinitely often on every fair loop (`fairness[0]`, or
+    //   `justice[0][0]` for a single justice obligation).
+    // Note: `phase_zero` and `fairness[0]`/`justice[0][0]` are NEVER intersected
+    // because a clock-edge condition may fire only on a non-zero phase.
+    let restrict = phase_zero.or_else(|| {
+        if let Some(&f0) = fairness.first() {
+            Some(f0)
+        } else if justice.len() == 1 {
+            justice[0].first().copied()
+        } else {
+            None
+        }
+    });
+
     let originals: Vec<Lit> = g.latches.iter().map(|l| l.lit).collect();
     let save = g.input();
     g.names.insert(var(save), SAVE.into());
     let saved = g.latch(Init::Zero);
     g.names.insert(var(saved), SAVED.into());
-    // The step whose state is kept: the first one picked.
-    let first = g.and(save, neg(saved));
-    let in_loop = or(g, saved, save);
+    // The step whose state is kept: the unique capture step where `save` fires
+    // while `!saved` and `restrict` holds. Constrain `save => (!saved & restrict)`
+    // so `l2s::lasso` always identifies the exact captured step.
+    let can_capture = match restrict {
+        Some(r) => g.and(neg(saved), r),
+        None => neg(saved),
+    };
+    let first = g.and(save, can_capture);
+    let save_ok = or(g, neg(save), can_capture);
+    g.constraints.push(save_ok);
+    let in_loop = or(g, saved, first);
     g.set_next(saved, in_loop);
     let mut closed = saved;
     for &l in &originals {
@@ -424,5 +608,108 @@ mod tests {
         assert!(check_lasso(&g, 0, &[false, true, false], &[vec![true]], 0).is_err());
         // Valid init matching all three.
         assert!(check_lasso(&g, 0, &[false, true, true], &[vec![true]], 0).is_ok());
+    }
+
+    #[test]
+    fn phase_zero_capture_restriction_preserves_disjoint_phase_lasso_and_safe() {
+        // Periodic 2-bit clock phase counter cycling 0 -> 1 -> 2 -> 3 -> 0.
+        // Justice condition fires ONLY at phase == 1 (disjoint from phase == 0!),
+        // proving `phase_zero` never falsely kills a real lasso while collapsing
+        // loop capture to phase == 0.
+        let mut g = Aig::new();
+        let p0 = g.latch(Init::Zero);
+        let p1 = g.latch(Init::Zero);
+        g.names.insert(var(p0), "informal_clock_phase[0]".into());
+        g.names.insert(var(p1), "informal_clock_phase[1]".into());
+        let n0 = neg(p0);
+        let n1 = g.xor(p1, p0);
+        g.set_next(p0, n0);
+        g.set_next(p1, n1);
+        // Justice holds iff phase == 1 (`p0 & !p1`), disjoint from `phase_zero`.
+        let at_phase_1 = g.and(p0, neg(p1));
+        g.justice.push(vec![at_phase_1]);
+        let original = g.clone();
+        to_safety(&mut g);
+
+        let trace = reach_bad(&g).expect("disjoint-phase lasso must still be found");
+        let (start, close) = replay(&original, &g, &trace);
+        assert_eq!(start % 4, 0, "capture must occur at phase_zero, got start={start}");
+        assert_eq!(close - start, 4);
+
+        // Safe case with phase counter: one-shot `done` sets at phase == 1 and stays 1,
+        // justice asks for `!done & phase == 1` infinitely often -> Safe.
+        let mut gs = Aig::new();
+        let sp0 = gs.latch(Init::Zero);
+        let sp1 = gs.latch(Init::Zero);
+        gs.names.insert(var(sp0), "informal_clock_phase[0]".into());
+        gs.names.insert(var(sp1), "informal_clock_phase[1]".into());
+        let sn0 = neg(sp0);
+        let sn1 = gs.xor(sp1, sp0);
+        gs.set_next(sp0, sn0);
+        gs.set_next(sp1, sn1);
+        let done = gs.latch(Init::Zero);
+        let hit1 = gs.and(sp0, neg(sp1));
+        let ndone = or(&mut gs, done, hit1);
+        gs.set_next(done, ndone);
+        let live = gs.and(neg(done), hit1);
+        gs.justice.push(vec![live]);
+        to_safety(&mut gs);
+        assert!(reach_bad(&gs).is_none());
+    }
+
+    #[test]
+    fn stalling_or_input_gated_clock_phase_is_rejected_not_false_safe() {
+        // 1. Input-gated `informal_clock_phase` latch (can stall at phase == 1 forever):
+        //    Justice asks for `phase == 1` infinitely often. A sound `to_safety` MUST
+        //    reject `phase_zero` capture and find the stalling lasso at `phase == 1`.
+        let mut g = Aig::new();
+        let en = g.input();
+        g.names.insert(var(en), "user_en".into());
+        let p = g.latch(Init::Zero);
+        g.names.insert(var(p), "informal_clock_phase".into());
+        let np = mux(&mut g, en, neg(p), p);
+        g.set_next(p, np);
+        g.justice.push(vec![p]);
+        assert!(
+            verified_cyclic_clock_phase_latches(&g).is_empty(),
+            "input-gated clock_phase must be rejected"
+        );
+        let orig = g.clone();
+        to_safety(&mut g);
+        let trace = reach_bad(&g).expect("stalling lasso at phase=1 must NOT be missed");
+        let (start, close) = replay(&orig, &g, &trace);
+        assert!(start < close);
+
+        // 2. Autonomous saturating `informal_clock_phase` (0 -> 1 -> 1 -> ...) never
+        //    returns to 0: must be rejected so lasso at `phase == 1` is still found.
+        let mut g2 = Aig::new();
+        let p2 = g2.latch(Init::Zero);
+        g2.names.insert(var(p2), "informal_clock_phase".into());
+        g2.set_next(p2, crate::TRUE);
+        g2.justice.push(vec![p2]);
+        assert!(
+            verified_cyclic_clock_phase_latches(&g2).is_empty(),
+            "non-cyclic saturating clock_phase must be rejected"
+        );
+        let orig2 = g2.clone();
+        to_safety(&mut g2);
+        let trace2 = reach_bad(&g2).expect("lasso on saturating phase=1 must be found");
+        let (s2, c2) = replay(&orig2, &g2, &trace2);
+        assert!(s2 < c2);
+
+        // 3. Autonomous modulo-3 cyclic counter (0 -> 1 -> 2 -> 0) IS accepted.
+        let mut g3 = Aig::new();
+        let b0 = g3.latch(Init::Zero);
+        let b1 = g3.latch(Init::Zero);
+        g3.names.insert(var(b0), "informal_clock_phase[0]".into());
+        g3.names.insert(var(b1), "informal_clock_phase[1]".into());
+        let at2 = g3.and(neg(b0), b1);
+        let inc0 = neg(b0);
+        let inc1 = g3.xor(b1, b0);
+        let nb0 = g3.and(neg(at2), inc0);
+        let nb1 = g3.and(neg(at2), inc1);
+        g3.set_next(b0, nb0);
+        g3.set_next(b1, nb1);
+        assert_eq!(verified_cyclic_clock_phase_latches(&g3), vec![b0, b1]);
     }
 }

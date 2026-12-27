@@ -1,7 +1,10 @@
 //! Word-level bounded model checking (`informal-wbmc`) on Bitwuzla.
 
 #[cfg(informal_bitwuzla)]
-use crate::ffi::{build_sorts, collect_state_map, unroll_step, with_cancel, Bz, UnrollCtx, T};
+use crate::ffi::{
+    build_sorts, collect_state_map, extract_named_witness, unroll_step, with_cancel, Bz,
+    UnrollCtx, T,
+};
 #[cfg(informal_bitwuzla)]
 use informal_engine::Progress;
 use informal_engine::{
@@ -44,38 +47,57 @@ impl Engine for WordBmc {
         let text = std::fs::read_to_string(&req.model)?;
         let m = informal_ir::parse(&text)?;
         let eff_max = self.max_depth.or_else(|| req.max_depth.map(|d| d as usize));
-        let verdict = run(&m, ctx, eff_max, self.name())?;
+        let (verdict, witness) = run(&m, ctx, eff_max, self.name())?;
         Ok(EngineResult {
             engine: self.name().into(),
             verdict,
             wall_ms: t0.elapsed().as_millis(),
-            witness: None,
+            witness,
             certificate: None,
         })
     }
 }
 
 #[cfg(not(informal_bitwuzla))]
-fn run(_: &Model, _: &RunContext, _: Option<usize>, _: &str) -> anyhow::Result<Verdict> {
-    Ok(Verdict::Unknown {
-        reason: "built without Bitwuzla".into(),
-    })
+fn run(
+    _: &Model,
+    _: &RunContext,
+    _: Option<usize>,
+    _: &str,
+) -> anyhow::Result<(Verdict, Option<String>)> {
+    Ok((
+        Verdict::Unknown {
+            reason: "built without Bitwuzla".into(),
+        },
+        None,
+    ))
 }
 
 #[cfg(informal_bitwuzla)]
-fn run(m: &Model, ctx: &RunContext, max: Option<usize>, name: &str) -> anyhow::Result<Verdict> {
+fn run(
+    m: &Model,
+    ctx: &RunContext,
+    max: Option<usize>,
+    name: &str,
+) -> anyhow::Result<(Verdict, Option<String>)> {
     if m.with_op(Op::Bad).next().is_none() {
-        return Ok(Verdict::Unknown {
-            reason: "model has no bad-state property".into(),
-        });
+        return Ok((
+            Verdict::Unknown {
+                reason: "model has no bad-state property".into(),
+            },
+            None,
+        ));
     }
     if m.with_op(Op::Fair).next().is_some() || m.with_op(Op::Justice).next().is_some() {
-        return Ok(Verdict::Unknown {
-            reason: "liveness is not supported by this engine".into(),
-        });
+        return Ok((
+            Verdict::Unknown {
+                reason: "liveness is not supported by this engine".into(),
+            },
+            None,
+        ));
     }
     with_cancel(ctx, |left, cancel| {
-        let bz = Bz::new(left, cancel)?;
+        let bz = Bz::new_models(left, cancel)?;
         unroll(m, &bz, ctx, max, name)
     })
 }
@@ -87,7 +109,7 @@ fn unroll(
     ctx: &RunContext,
     max: Option<usize>,
     name: &str,
-) -> anyhow::Result<Verdict> {
+) -> anyhow::Result<(Verdict, Option<String>)> {
     let sorts = build_sorts(m, bz)?;
     let next = collect_state_map(m, Op::Next)?;
     let init = collect_state_map(m, Op::Init)?;
@@ -99,33 +121,48 @@ fn unroll(
         next: &next,
     };
     let mut prev: HashMap<u32, T> = HashMap::new();
+    let mut frames: Vec<HashMap<u32, T>> = Vec::new();
     let mut k = 0usize;
     loop {
         if ctx.should_stop() {
-            return Ok(Verdict::Unknown {
-                reason: ctx.stop_reason().into(),
-            });
+            return Ok((
+                Verdict::Unknown {
+                    reason: ctx.stop_reason().into(),
+                },
+                None,
+            ));
         }
         if max.is_some_and(|d| k > d) {
-            return Ok(Verdict::Unknown {
-                reason: format!("bound {} reached", k - 1),
-            });
+            return Ok((
+                Verdict::Unknown {
+                    reason: format!("bound {} reached", k - 1),
+                },
+                None,
+            ));
         }
         let (f, any) = unroll_step(&uctx, &prev, k, true)?;
+        frames.push(f.clone());
         match bz.solve(&[any])? {
             10 => {
-                return Ok(Verdict::Unsafe {
-                    depth: Some(k as u32),
-                })
+                let witness = extract_named_witness(m, bz, &sorts, &init, &frames, k).ok();
+                return Ok((
+                    Verdict::Unsafe {
+                        depth: Some(k as u32),
+                    },
+                    witness,
+                ));
             }
             20 => {
                 let nb = bz.op("not", &[any], 0, 0)?;
                 bz.assert(nb)?;
             }
             _ => {
-                return Ok(Verdict::Unknown {
-                    reason: ctx.stop_reason().into(),
-                })
+                return Ok((
+                    Verdict::Unknown {
+                        reason: ctx.stop_reason().into(),
+                    },
+                    None,
+                ))
             }
         }
         ctx.report(Progress {

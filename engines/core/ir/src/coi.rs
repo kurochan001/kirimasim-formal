@@ -261,6 +261,108 @@ pub fn isolate_target_and_prune(
     Some(prune_coi(&filtered))
 }
 
+/// Isolate a set of named safety `Bad` targets `keep` from `model` (dropping
+/// unrelated `Bad` lines, all `Justice` and `Fair` lines, and named `Constraint`
+/// lines in `drop_assumptions`), prune to the union backward COI via [`prune_coi`],
+/// and return `(pruned_model, ordered_kept_bad_symbols)` aligned 1-to-1 with
+/// `Op::Bad` lines (and thus `Aig::bads`) in `pruned_model`.
+///
+/// Returns `None` if no `Op::Bad` line in `model` matches any symbol in `keep`.
+pub fn isolate_targets_and_prune(
+    model: &Model,
+    keep: &[&str],
+    drop_assumptions: &[String],
+) -> Option<(Model, Vec<String>)> {
+    if keep.is_empty() {
+        return None;
+    }
+    let keep_set: HashSet<&str> = keep.iter().copied().collect();
+    let drop_set: HashSet<&str> = drop_assumptions.iter().map(String::as_str).collect();
+    let mut kept_syms: Vec<String> = Vec::new();
+    let mut filtered = Model::default();
+
+    for entry in model.entries() {
+        match entry {
+            Entry::Sort { id, sort, symbol } => {
+                filtered.push_sort(*id, *sort, symbol.clone());
+            }
+            Entry::Line(l) => {
+                let keep_line = match l.op {
+                    Op::Bad => {
+                        if let Some(sym) = l.symbol.as_deref().filter(|s| keep_set.contains(*s)) {
+                            kept_syms.push(sym.to_string());
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Op::Justice | Op::Fair => false,
+                    Op::Constraint => l.symbol.as_deref().is_none_or(|sym| !drop_set.contains(sym)),
+                    _ => true,
+                };
+                if keep_line {
+                    filtered.push_line(l.clone());
+                }
+            }
+        }
+    }
+    if kept_syms.is_empty() {
+        return None;
+    }
+    Some((prune_coi(&filtered), kept_syms))
+}
+
+/// Collect all `Op::State` node IDs in the backward COI of the named `Op::Bad`
+/// target `keep` (following every reached `Op::State` through its `Op::Init` and
+/// `Op::Next` definitions, excluding global `Op::Constraint` cones so Jaccard
+/// overlap reflects functional target sharing).
+pub fn bad_state_cone(model: &Model, keep: &str) -> HashSet<u32> {
+    let mut state_updates: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut todo: Vec<u32> = Vec::new();
+    for l in model.lines() {
+        match l.op {
+            Op::Init | Op::Next => {
+                if let Some(&st) = l.args.first() {
+                    state_updates
+                        .entry(st.unsigned_abs() as u32)
+                        .or_default()
+                        .push(l.id);
+                }
+            }
+            Op::Bad if l.symbol.as_deref() == Some(keep) => {
+                todo.push(l.id);
+            }
+            _ => {}
+        }
+    }
+
+    let mut visited: HashSet<u32> = HashSet::new();
+    let mut states: HashSet<u32> = HashSet::new();
+    while let Some(id) = todo.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let Some(l) = model.line(id) else { continue };
+        for &a in &l.args {
+            let aid = a.unsigned_abs() as u32;
+            if !visited.contains(&aid) {
+                todo.push(aid);
+            }
+        }
+        if l.op == Op::State {
+            states.insert(id);
+            if let Some(upds) = state_updates.get(&id) {
+                for &uid in upds {
+                    if !visited.contains(&uid) {
+                        todo.push(uid);
+                    }
+                }
+            }
+        }
+    }
+    states
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,5 +486,50 @@ mod tests {
             .collect();
         assert_eq!(constr_syms, vec!["other_env"]);
         assert!(isolate_target_and_prune(&m, "missing", &[]).is_none());
+    }
+
+    #[test]
+    fn isolate_targets_and_bad_state_cone_cluster_and_order_bads() {
+        let btor = "\
+1 sort bitvec 1
+2 zero 1
+3 state 1 s_a
+4 init 1 3 2
+5 next 1 3 -3
+6 state 1 s_b
+7 init 1 6 2
+8 next 1 6 -6
+9 state 1 s_dead
+10 init 1 9 2
+11 next 1 9 -9
+12 and 1 3 6
+13 constraint -9 env_c
+14 fair 3 f_live
+15 bad 3 p_a
+16 bad 12 p_ab
+17 bad 6 p_b
+18 justice 1 3 p_live
+";
+        let m = parse(btor).unwrap();
+        let cone_a = bad_state_cone(&m, "p_a");
+        let cone_ab = bad_state_cone(&m, "p_ab");
+        let cone_b = bad_state_cone(&m, "p_b");
+        assert_eq!(cone_a, HashSet::from([3]));
+        assert_eq!(cone_b, HashSet::from([6]));
+        assert_eq!(cone_ab, HashSet::from([3, 6]));
+        assert!(!cone_a.contains(&9), "global constraint state excluded from bad_state_cone");
+
+        let (pruned, syms) =
+            isolate_targets_and_prune(&m, &["p_b", "p_a"], &["env_c".to_string()]).unwrap();
+        // Order follows file order of `Op::Bad`, aligned 1-to-1 with `Aig::bads`.
+        assert_eq!(syms, vec!["p_a", "p_b"]);
+        assert_eq!(pruned.with_op(Op::Bad).count(), 2);
+        assert_eq!(pruned.with_op(Op::Justice).count(), 0);
+        assert_eq!(pruned.with_op(Op::Fair).count(), 0);
+        assert_eq!(pruned.with_op(Op::Constraint).count(), 0);
+        assert!(pruned
+            .with_op(Op::State)
+            .all(|l| l.symbol.as_deref() != Some("s_dead")));
+        assert!(isolate_targets_and_prune(&m, &["p_live"], &[]).is_none());
     }
 }

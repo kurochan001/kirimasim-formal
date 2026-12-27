@@ -9,7 +9,10 @@ mod trace;
 mod tests;
 
 pub use lift::{equalities, lift, lift_circuit, lift_folded, lift_reps, Clause, LiftedCircuit, OK};
-pub use trace::{check_unsafe, find_unsafe, replay_unsafe, replay_unsafe_bad, Trace};
+pub use trace::{
+    check_unsafe, find_unsafe, find_unsafe_target, replay_unsafe, replay_unsafe_bad,
+    replay_unsafe_target, Trace,
+};
 
 use informal_aig::{is_neg, var, Aig, Init, Lit, Node};
 use informal_sat::{Answer, Sat};
@@ -167,6 +170,16 @@ pub(crate) fn cone(g: &Aig, inv: &[Clause]) -> Vec<bool> {
 /// Cone of `g` needed for `inv` plus pure-state auxiliary AND definitions
 /// `aux_ands` (virtual variables `>= g.nodes.len()`).
 pub(crate) fn cone_with_aux(g: &Aig, aux_ands: &[(Lit, Lit)], inv: &[Clause]) -> Vec<bool> {
+    cone_for_bads(g, &g.bads, aux_ands, inv)
+}
+
+/// Cone of `g` needed for `bads`, constraints, `inv`, and optional `aux_ands`.
+pub(crate) fn cone_for_bads(
+    g: &Aig,
+    bads: &[Lit],
+    aux_ands: &[(Lit, Lit)],
+    inv: &[Clause],
+) -> Vec<bool> {
     let n = g.nodes.len();
     let index: HashMap<u32, usize> = g
         .latches
@@ -175,8 +188,7 @@ pub(crate) fn cone_with_aux(g: &Aig, aux_ands: &[(Lit, Lit)], inv: &[Clause]) ->
         .map(|(i, l)| (var(l.lit), i))
         .collect();
     let mut need = vec![false; n];
-    let mut stack: Vec<u32> = g
-        .bads
+    let mut stack: Vec<u32> = bads
         .iter()
         .copied()
         .chain(g.constraints.iter().copied())
@@ -441,6 +453,28 @@ pub fn check(g: &Aig, inv: &[Clause], new_sat: &dyn Fn() -> Box<dyn Sat>) -> Res
     e.constraints(g, &f0);
     let any = e.any_bad(g, &f0);
     e.unsat(&[any], "safety")
+}
+
+/// Check that `inv` is an inductive invariant of `g` that excludes specifically
+/// `g.bads[bad_idx]` (used by shared-frame multi-property IC3 certification).
+pub fn check_target(
+    g: &Aig,
+    bad_idx: usize,
+    inv: &[Clause],
+    new_sat: &dyn Fn() -> Box<dyn Sat>,
+) -> Result<(), String> {
+    let Some(&target_bad) = g.bads.get(bad_idx) else {
+        return Err(format!("bad index {bad_idx} out of range"));
+    };
+    validate_inv_lits(g, 0, inv, false)?;
+    let cone = cone_for_bads(g, &[target_bad], &[], inv);
+    check_inductive(g, &cone, inv, new_sat)?;
+    let mut e = Enc::new(new_sat());
+    let f0 = e.frame(g, &cone, None);
+    e.assert_inv(&f0, inv);
+    e.constraints(g, &f0);
+    let bad = f0.lit(target_bad);
+    e.unsat(&[bad], "safety")
 }
 
 /// Check a k-induction proof at depth `k` (k >= 1) on `g`: `inv` (the

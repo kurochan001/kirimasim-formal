@@ -10,6 +10,7 @@
 
 mod cycle;
 pub mod klive;
+mod klive_aig;
 pub mod lasso;
 pub mod rlive;
 

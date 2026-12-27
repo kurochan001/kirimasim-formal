@@ -153,6 +153,17 @@ fn lowering_switches_are_off_until_asked_for() {
     assert!(sh.session.borrow().design.isunknown_is_false);
     sh.eval("set_lowering isunknown_is_false off").unwrap();
     assert!(!sh.session.borrow().design.isunknown_is_false);
+    assert_eq!(sh.eval("set_lowering strict_isunknown").unwrap(), "off");
+    sh.eval("set_lowering strict_isunknown on").unwrap();
+    assert_eq!(sh.eval("set_lowering strict_isunknown").unwrap(), "on");
+    assert!(sh.session.borrow().design.strict_isunknown);
+    assert!(sh.eval("set_lowering").unwrap().contains("strict_isunknown on"));
+    sh.eval("set_lowering strict_isunknown off").unwrap();
+    assert!(!sh.session.borrow().design.strict_isunknown);
+    assert_eq!(
+        sh.eval("set_lowering").unwrap(),
+        "skip_initial_checks off isunknown_is_false off"
+    );
     let e = sh.eval("set_lowering everything on").unwrap_err();
     assert!(
         e.message.contains("unknown option everything"),

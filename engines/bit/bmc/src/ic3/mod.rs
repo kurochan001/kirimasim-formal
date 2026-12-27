@@ -25,11 +25,16 @@ mod derive;
 mod domain;
 mod gen;
 mod lift;
+mod multi;
 mod propagate;
 mod share;
 
 pub use config::{Config, Cube, Import};
 pub use domain::{DIAG_LI, DIAG_LIVE, DIAG_N};
+pub use multi::{
+    check_multi_ic3_model, BadTarget, BadTargetStatus, MultiIc3Event, MultiIc3ModelOutcome,
+    MultiIc3Outcome, MultiIc3Settled,
+};
 pub use share::LemmaPool;
 
 use config::{LemmaGroup, AUX_MAX};

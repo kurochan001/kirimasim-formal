@@ -442,6 +442,10 @@ pub struct Design {
     /// `set_lowering isunknown_is_false on`: `$isunknown(x)` is 0 in the
     /// model, not reported as unsupported.
     pub isunknown_is_false: bool,
+    /// `set_lowering strict_isunknown on`: reject all `$isunknown(x)` calls in
+    /// 2-state formal models, including those inside SVA properties.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strict_isunknown: bool,
     /// `set_lowering strict_case_eq on`: reject all 4-state `===`/`!==`
     /// comparisons instead of lowering known-operand comparisons in 2-state.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

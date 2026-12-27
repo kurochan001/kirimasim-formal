@@ -18,7 +18,10 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub use btor2::{parse, print, ParseError};
-pub use coi::{isolate_target_and_prune, prune_coi, prune_coi_with_comb_outputs};
+pub use coi::{
+    bad_state_cone, isolate_target_and_prune, isolate_targets_and_prune, prune_coi,
+    prune_coi_with_comb_outputs,
+};
 pub use features::Features;
 pub use svmeta::{
     PartitionMeta, PhaseHint, PhaseKind, RelPredKind, RelationalPred, SignalMeta, SignalRole,

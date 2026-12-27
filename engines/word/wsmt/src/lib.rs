@@ -303,4 +303,94 @@ mod tests {
             res.verdict
         );
     }
+
+    #[test]
+    fn wkind_low_effort_array_xor_proof_and_named_witnesses_on_array_cex() {
+        assert_eq!(WordKind { max_depth: None }.capabilities().min_effort, informal_engine::Effort::Low);
+        if !available() {
+            informal_engine::tool_missing("needs Bitwuzla");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("informal-wkind-arr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 1. Wide 128-bit memory with XOR parity bit: write `(data, redxor(data))` to
+        //    `mem`, track last write `(addr, parity)`, check read parity matches -> k=1 inductive!
+        let ecc_safe = "\
+1 sort bitvec 10
+2 sort bitvec 128
+3 sort bitvec 1
+4 sort array 1 2
+5 state 4 mem
+6 state 1 last_addr
+7 state 3 last_par
+8 state 3 vld
+9 zero 3
+10 one 3
+11 init 3 8 9
+12 input 3 wr_en
+13 input 1 wr_addr
+14 input 2 wr_data
+15 write 4 5 13 14
+16 ite 4 12 15 5
+17 next 4 5 16
+18 ite 1 12 13 6
+19 next 1 6 18
+20 redxor 3 14
+21 ite 3 12 20 7
+22 next 3 7 21
+23 or 3 8 12
+24 next 3 8 23
+25 read 2 5 6
+26 redxor 3 25
+27 neq 3 26 7
+28 and 3 8 27
+29 bad 28 p_ecc
+";
+        let p_ecc = dir.join("ecc_safe.btor2");
+        std::fs::write(&p_ecc, ecc_safe).unwrap();
+        let req_ecc = CheckRequest::new(p_ecc, ModelFormat::Btor2, Duration::from_secs(20));
+        let res_ecc = WordKind { max_depth: Some(10) }
+            .check(&req_ecc, &RunContext::new(req_ecc.timeout))
+            .unwrap();
+        assert_eq!(res_ecc.verdict, Verdict::Safe);
+
+        // 2. Array CEX (both WordKind and WordBmc) emits `informalw 1` named witness.
+        let arr_bug = "\
+1 sort bitvec 4
+2 sort bitvec 8
+3 sort bitvec 1
+4 sort array 1 2
+5 zero 2
+6 state 4 mem
+7 init 4 6 5
+8 input 1 a
+9 input 1 b
+10 constd 2 42
+11 write 4 6 8 10
+12 next 4 6 11
+13 read 2 6 9
+14 eq 3 13 10
+15 bad 14 p_arr_cex
+";
+        let p_bug = dir.join("arr_bug.btor2");
+        std::fs::write(&p_bug, arr_bug).unwrap();
+        let req_bug = CheckRequest::new(p_bug, ModelFormat::Btor2, Duration::from_secs(10));
+        let rk = WordKind { max_depth: Some(5) }
+            .check(&req_bug, &RunContext::new(req_bug.timeout))
+            .unwrap();
+        assert_eq!(rk.verdict, Verdict::Unsafe { depth: Some(1) });
+        let wk = rk.witness.expect("WordKind must emit informalw 1 witness");
+        assert!(wk.starts_with("informalw 1\ndepth 1\n"), "{wk}");
+        assert!(wk.contains("a[0]=") && wk.contains("b[0]="), "{wk}");
+
+        let rb = WordBmc { max_depth: Some(5) }
+            .check(&req_bug, &RunContext::new(req_bug.timeout))
+            .unwrap();
+        assert_eq!(rb.verdict, Verdict::Unsafe { depth: Some(1) });
+        let wb = rb.witness.expect("WordBmc must emit informalw 1 witness");
+        assert!(wb.starts_with("informalw 1\ndepth 1\n"), "{wb}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

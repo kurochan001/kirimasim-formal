@@ -506,6 +506,7 @@ pub fn unsafe_certified_at(
 
 /// A counterexample on the prepared model: each latch's initial value and
 /// each input's value per frame, by index.
+#[derive(Debug, Clone)]
 pub struct PreparedTrace {
     /// Initial latch values in `Prepared::latches` order.
     pub init: Vec<bool>,
@@ -532,21 +533,34 @@ impl PreparedTrace {
     /// preprocessing dropped get 0, while dropped latches preserve their
     /// original `Init::One` / `Init::Expr` values so strict replay succeeds.
     pub fn lift(&self, p: &Prepared, orig: &Aig) -> certify::Trace {
+        self.lift_maps(p, &p.latch_map, &p.input_map, orig)
+    }
+
+    /// Lift a trace on a simplified AIG `simp` back to `orig` through
+    /// `(latch_map, input_map)`, preserving dropped `Init::One` / `Init::Expr`
+    /// values so strict replay succeeds.
+    pub fn lift_maps(
+        &self,
+        simp: &Aig,
+        latch_map: &informal_aig::preprocess::LatchMap,
+        input_map: &informal_aig::preprocess::InputMap,
+        orig: &Aig,
+    ) -> certify::Trace {
         use informal_aig::{is_neg, var, Init, Node, FALSE, TRUE};
-        let lat: HashMap<u32, usize> = p
+        let lat: HashMap<u32, usize> = simp
             .latches
             .iter()
             .enumerate()
             .map(|(i, l)| (var(l.lit), i))
             .collect();
-        let inp: HashMap<u32, usize> = p
+        let inp: HashMap<u32, usize> = simp
             .inputs
             .iter()
             .enumerate()
             .map(|(i, &l)| (var(l), i))
             .collect();
-        let orig_n = orig.latches.len().min(p.latch_map.len());
-        let mut init: Vec<bool> = p.latch_map[..orig_n]
+        let orig_n = orig.latches.len().min(latch_map.len());
+        let mut init: Vec<bool> = latch_map[..orig_n]
             .iter()
             .enumerate()
             .map(|(i, m)| match *m {
@@ -563,7 +577,7 @@ impl PreparedTrace {
             .inputs
             .iter()
             .map(|frame| {
-                p.input_map
+                input_map
                     .iter()
                     .map(|m| match *m {
                         Some(l) => inp.get(&var(l)).is_some_and(|&i| frame[i] ^ is_neg(l)),
@@ -573,7 +587,7 @@ impl PreparedTrace {
             })
             .collect();
         if let Some(in0) = inputs.first() {
-            let dropped_exprs: Vec<usize> = p.latch_map[..orig_n]
+            let dropped_exprs: Vec<usize> = latch_map[..orig_n]
                 .iter()
                 .enumerate()
                 .filter(|&(i, m)| m.is_none() && matches!(orig.latches[i].init, Init::Expr(_)))

@@ -199,6 +199,7 @@ fn compile_mutant_design(
         top: (!preferred_top.is_empty()).then(|| preferred_top.to_string()),
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
+        strict_isunknown: s.design.strict_isunknown,
         strict_case_eq: s.design.strict_case_eq,
         transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
@@ -297,6 +298,7 @@ pub fn run_mutant_batch_with_options(
         top: (!preferred_top.is_empty()).then(|| preferred_top.to_string()),
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
+        strict_isunknown: s.design.strict_isunknown,
         strict_case_eq: s.design.strict_case_eq,
         transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
@@ -348,6 +350,7 @@ pub fn run_mutant_batch_with_options(
             reset: None,
             skip_initial_checks: s.design.skip_initial_checks,
             isunknown_is_false: s.design.isunknown_is_false,
+            strict_isunknown: s.design.strict_isunknown,
             strict_case_eq: s.design.strict_case_eq,
             transparent_async_reset: s.transparent_async_reset,
             ..Default::default()
@@ -388,6 +391,7 @@ pub fn run_mutant_batch_with_options(
                     reset: None,
                     skip_initial_checks: s.design.skip_initial_checks,
                     isunknown_is_false: s.design.isunknown_is_false,
+                    strict_isunknown: s.design.strict_isunknown,
                     strict_case_eq: s.design.strict_case_eq,
                     transparent_async_reset: s.transparent_async_reset,
                     ..Default::default()
@@ -507,6 +511,7 @@ pub fn run_mutant_batch_with_options(
             tick: tick.clone(),
             skip_initial_checks: s.design.skip_initial_checks,
             isunknown_is_false: s.design.isunknown_is_false,
+            strict_isunknown: s.design.strict_isunknown,
             strict_case_eq: s.design.strict_case_eq,
             transparent_async_reset: s.transparent_async_reset,
             ..Default::default()
@@ -573,6 +578,7 @@ pub fn run_mutant_batch_with_options(
                         tick: tick.clone(),
                         skip_initial_checks: s.design.skip_initial_checks,
                         isunknown_is_false: s.design.isunknown_is_false,
+                        strict_isunknown: s.design.strict_isunknown,
                         strict_case_eq: s.design.strict_case_eq,
                         transparent_async_reset: s.transparent_async_reset,
                         ..Default::default()

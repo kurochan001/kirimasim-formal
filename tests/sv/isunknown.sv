@@ -1,5 +1,6 @@
-// Values are two-state: $isunknown cannot be answered, so it is an error
-// (it used to read as 0 and prove !$isunknown(x) vacuously).
+// Under `strict_isunknown on`, SVA `$isunknown` is rejected in 2-state mode
+// (by default, SVA-only `$isunknown` lowers as 1'b0 with a diagnostic note).
+//% set_lowering strict_isunknown on
 //% clock clk
 //% assert -name a_known {!$isunknown(d)}
 //= a_known error

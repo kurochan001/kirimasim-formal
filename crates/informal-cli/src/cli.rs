@@ -108,6 +108,9 @@ pub(crate) enum Cmd {
         /// Lower $isunknown as 0 and ===/!== against X/Z literals as 0/1 in 2-state.
         #[arg(long)]
         isunknown_is_false: bool,
+        /// Reject all 4-state $isunknown calls in 2-state, including inside SVA properties.
+        #[arg(long)]
+        strict_isunknown: bool,
         /// Reject all 4-state ===/!== comparisons instead of lowering known-operand ones in 2-state.
         #[arg(long)]
         strict_case_eq: bool,

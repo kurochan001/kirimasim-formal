@@ -64,7 +64,7 @@ pub(crate) fn driver(req: &Request) -> svlang::Driver {
 /// For constructs a user may choose to lower under a 2-state assumption: how.
 pub(crate) fn hint(message: &str) -> &'static str {
     if message.contains("$isunknown") {
-        " (`set_lowering isunknown_is_false on` lowers $isunknown as 0)"
+        " (`set_lowering isunknown_is_false on` lowers all $isunknown as 0; `set_lowering strict_isunknown on` rejects SVA $isunknown too)"
     } else if message.contains("$countbits with x/z") {
         " (`set_lowering isunknown_is_false on` treats x/z control bits as matching 0 bits)"
     } else if message.contains("ambiguous X/Z operands") {
@@ -98,7 +98,7 @@ fn reset_value(
     design: &svlang::ElaboratedDesign,
     nl: &mut Netlist,
     text: &str,
-    isunknown_is_false: bool,
+    isunknown_mode: svlang::netlist::IsUnknownMode,
 ) -> Result<svlang::netlist::ValueId, String> {
     let said = |ds: Vec<String>| format!("reset {{{text}}}: {}", ds.join("; "));
     let mut arena = svlang::ExprArena::new();
@@ -116,7 +116,7 @@ fn reset_value(
             &arena,
             &prop,
             false,
-            isunknown_is_false,
+            isunknown_mode == svlang::netlist::IsUnknownMode::AlwaysFalse,
         )
         .map_err(|ds| said(ds.into_iter().map(|d| d.message).collect()))?;
     pairs
@@ -158,7 +158,8 @@ pub(crate) fn model_cancel(
     if cancelled() {
         return Err(vec!["cancelled".into()]);
     }
-    crate::ieee_extra::procedural_checker_enables(comp, design, &mut nl, req.isunknown_is_false)
+    let unk_mode = req.isunknown_mode();
+    crate::ieee_extra::procedural_checker_enables(comp, design, &mut nl, unk_mode)
         .map_err(|e| vec![e])?;
     let mut prop_opts = property_options(
         timing.skip_cycles,
@@ -166,7 +167,8 @@ pub(crate) fn model_cancel(
         req.precondition_covers,
         req.witness_covers,
     );
-    prop_opts.isunknown_is_false = req.isunknown_is_false;
+    prop_opts.isunknown_mode = unk_mode;
+    prop_opts.isunknown_is_false = unk_mode == svlang::netlist::IsUnknownMode::AlwaysFalse;
     let mut properties = rtl_properties(comp.trees(), &mut nl, &prop_opts);
     if cancelled() {
         return Err(vec!["cancelled".into()]);
@@ -179,11 +181,11 @@ pub(crate) fn model_cancel(
             &properties,
             timing.skip_cycles,
             timing.clock_skips,
-            req.isunknown_is_false,
+            unk_mode,
         );
     }
     if req.verify_initial_checks {
-        crate::ieee_extra::initial_time0_checks(comp, design, &mut nl, req.isunknown_is_false)
+        crate::ieee_extra::initial_time0_checks(comp, design, &mut nl, unk_mode)
             .map_err(|e| vec![e])?;
     }
     // The labelled immediate assertions are targets of the model too, under
@@ -234,6 +236,8 @@ pub(crate) fn model_cancel(
     } else {
         btor2::CaseEqMode::TwoStateKnown
     };
+    options.isunknown_mode = unk_mode;
+    options.isunknown_is_false = unk_mode == svlang::netlist::IsUnknownMode::AlwaysFalse;
     // A design on both edges of its clock gets two model steps per cycle.
     options.both_edges = true;
     options.clocks = req
@@ -249,8 +253,7 @@ pub(crate) fn model_cancel(
     options.async_progress = req.async_progress;
     options.transparent_async_reset = req.transparent_async_reset;
     if let Some(text) = &req.reset {
-        let value = reset_value(comp, design, &mut nl, text, req.isunknown_is_false)
-            .map_err(|e| vec![e])?;
+        let value = reset_value(comp, design, &mut nl, text, unk_mode).map_err(|e| vec![e])?;
         options.reset = Some(btor2::Reset {
             value,
             steps: timing.reset_steps,

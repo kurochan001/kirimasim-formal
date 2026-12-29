@@ -14,6 +14,43 @@ fn identifier(s: &str) -> bool {
         && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
+/// The pinned svlang can silently omit an entire generate branch when
+/// constant evaluation encounters these operators (#10). Inspect expanded
+/// syntax so comments, ordinary expressions and macro calls are distinguished.
+fn check_generate(source: &Path) -> Result<()> {
+    use svlang::{syntax::Child, SyntaxKind::*};
+
+    for tree in svlang::Driver::new().add_file(source).parse()? {
+        for node in &tree.nodes {
+            if !matches!(node.kind, IfGenerate | LoopGenerate | CaseGenerate) {
+                continue;
+            }
+            // Only direct children belong to the header. Case labels are
+            // expressions too, but each ':' or 'default' introduces a body.
+            let mut case_body = false;
+            for child in &node.children {
+                match *child {
+                    Child::Token(i) => match &*tree.tokens[i as usize].text {
+                        ")" if node.kind != CaseGenerate => break,
+                        ":" | "default" => case_body = true,
+                        _ => {}
+                    },
+                    Child::Node(_) if case_body => case_body = false,
+                    Child::Node(expr) => {
+                        for i in tree.token_range(expr) {
+                            let op = &*tree.tokens[i as usize].text;
+                            if matches!(op, "inside" | "==?" | "!=?") {
+                                bail!("svlang may omit a generate branch with '{op}'. Use explicit comparisons instead.");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn tagged<'a>(log: &'a str, tag: &str) -> Result<&'a str> {
     let mut lines = log.lines().filter_map(|line| line.strip_prefix(tag));
     let val = lines
@@ -155,7 +192,14 @@ fn run() -> Result<u8> {
     }
     fs::create_dir(dir)?;
     // Never interpolate arbitrary paths or source text into Tcl.
-    fs::copy(&args[3], dir.join("design.sv"))?;
+    let source = dir.join("design.sv");
+    fs::copy(&args[3], &source)?;
+    if let Err(error) = check_generate(&source) {
+        let message = format!("cannot validate generate expressions: {error:#}");
+        fs::write(dir.join("stderr.log"), format!("{message}\n"))?;
+        eprintln!("{message}");
+        return Ok(2);
+    }
     let bound = depth - 1;
     let script = format!(
         r#"analyze -sv12 design.sv

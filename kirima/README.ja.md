@@ -28,6 +28,7 @@ kirimasim-formal TOP DEPTH SOURCE.sv NEW_DIR
 
 - 自己完結した1ファイル、単一トップ、立ち上がりクロック clk、トップ直下の明示ラベル付き assert / assume / cover を対象にします。ラベルは英字または下線に始まる英数字と下線で指定します。自動名と衝突する接頭辞 `_assert_`、`_assume_`、`_cover_` は予約します。
 - 深さは2〜256サンプルです。最初のサンプルは0です。初期化条件は SV に明記し、シェルは `reset -none` で実行します。初期値を指定しない状態は任意です。
+- [#10](https://github.com/kurochan001/kirimasim-formal/issues/10) の誤判定を避けるため、`if`・`case`・`for` generate の条件式、ラベル式、ループ制御式に `inside`、`==?`、`!=?` が含まれる場合は終了値2で停止します。例として `N inside {2, 3}` は `N == 2 || N == 3` と書けます。マクロ展開後に構文を検査し、診断を `stderr.log` に残します。上流の `informal` を直接呼ぶと、この検査は行われません。
 - 出力先は新規ディレクトリに限定します。入力のコピー、実行 Tcl、標準出力と診断、上流の raw.json、共通形式の report.json、反例と到達例の VCD を格納します。設計情報を含むため公開範囲に注意してください。
 - 既定でプロパティ単位3秒、prove 全体25秒とします。親プロセスで別途、起動と解析を含む制限時間を設定してください。対象は信頼できるローカル入力です。
 
@@ -43,4 +44,4 @@ kirimasim-formal TOP DEPTH SOURCE.sv NEW_DIR
 
 ## 上流との差分
 
-追加した Rust バイナリが InFormal の Tcl シェルで BMC を実行し、台帳、深さ、VCD の存在と結果形式を検査します。上流の `cargo run -p informal-cli` の選択を保つため manifest に default-run を明示しました。依存クレートの追加はありません。上流のコードを取り込むときは Cargo.lock、JSON 形式、仮定検査、サンプル境界を再確認します。
+追加した Rust バイナリが上流と同じ版の svlang で generate 式を検査し、InFormal の Tcl シェルで BMC を実行して、台帳、深さ、VCD の存在と結果形式を検査します。上流の `cargo run -p informal-cli` の選択を保つため manifest に default-run を明示しました。上流のコードを取り込むときは Cargo.lock、JSON 形式、仮定検査、サンプル境界を再確認します。

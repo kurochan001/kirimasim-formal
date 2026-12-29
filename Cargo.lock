@@ -735,6 +735,7 @@ dependencies = [
  "informal-tcl",
  "libc",
  "serde_json",
+ "svlang",
 ]
 
 [[package]]

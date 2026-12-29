@@ -82,6 +82,51 @@ endmodule
         self.assertEqual(cover["vcd"], "work/reg1.cp_one.vcd")
         self.assertGreater((self.run_dir / cover["vcd"]).stat().st_size, 0)
 
+    def test_unsupported_generate_expressions_cannot_report_safe(self):
+        source = self.base / "dut.sv"
+        assign = "begin : g always_ff @(posedge clk) q <= 1; end"
+        for i, statement in enumerate([
+            "if (N inside {2, 3}) " + assign,
+            "if (N inside {[1:3]}) " + assign,
+            "if (!(N inside {5, 6})) " + assign,
+            "if (3'(N) ==? 3'b01?) " + assign,
+            "if (3'(N) !=? 3'b00?) " + assign,
+            "case (N inside {2, 3}) 1: " + assign + " endcase",
+            "case (1) N inside {2, 3}: " + assign + " endcase",
+            "if (N == 0) begin : z end else if (N inside {2}) " + assign,
+            "`define MATCH(x) (x inside {2, 3})\nif (`MATCH(N)) " + assign,
+            "for (genvar i = 0; i inside {0}; ++i) " + assign,
+        ]):
+            with self.subTest(statement=statement):
+                source.write_text(f"""module dut #(parameter int N = 2) (input logic clk);
+  logic q = 0;
+  {statement}
+  ap_low: assert property (@(posedge clk) !q);
+endmodule
+""")
+                out = self.base / f"run-{i}"
+                result = subprocess.run([EXE, "dut", "5", source, out], timeout=45,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn("generate", result.stderr)
+                self.assertFalse((out / "report.json").exists())
+
+    def test_generate_guard_allows_ordinary_inside_and_explicit_comparison(self):
+        source = self.base / "dut.sv"
+        source.write_text("""module dut #(parameter int N = 2) (input logic clk);
+  logic q = 0;
+  wire sel;
+  // N inside {2, 3} and ==? here are comments.
+  case (N) 2: assign sel = N inside {2, 3}; default: assign sel = 0; endcase
+  if (N == 2 || N == 3) begin : g
+    always_ff @(posedge clk) q <= sel;
+  end
+  ap_low: assert property (@(posedge clk) !q);
+endmodule
+""")
+        report = self.check_run("dut", source, 1, "FAILED", 4, depth=5)
+        self.assertEqual(report["properties"][0]["sample"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

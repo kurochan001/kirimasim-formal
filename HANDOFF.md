@@ -1,6 +1,6 @@
 # kirimasim-formal 開発引き継ぎ
 
-2026年12月14日。独自 CLI の初版は `97fcdeb`、取り込みを検証した上流は [InFormal v0.2.1](https://github.com/mayurkubavat/informal/tree/19f6f14964f59770525bde916267311a22d0597f) です。最新の取り込み位置は [開発・上流同期の手順](kirima/DEVELOPMENT.ja.md) で確認します。
+2026年12月30日。独自 CLI の初版は `97fcdeb` です。[PR #12](https://github.com/kurochan001/kirimasim-formal/pull/12) で [InFormal `51f310a164b7`](https://github.com/mayurkubavat/informal/tree/51f310a164b7a4a5787a46a68b608d1b20ee0ee3) を取り込みました。svlang は `6c25f244` です。以後の取り込み位置は [開発・上流同期の手順](kirima/DEVELOPMENT.ja.md) で確認します。
 
 **2026年12月14日のハンドオフ**　シリーズ全体の調査からこのフォークに残った作業を、[2026年12月14日のノート](kirima/handoff-2026-12-14.ja.md)にまとめました。多ビットの確認と非有界のエンジンの入口の提案、上流の等価性のコマンドの調査です。コミットの trailer は `Assisted-by: <ツール>:<モデル>` で、`Co-Authored-By` は付けません（同じ日に保守者が、シリーズのすべてのリポジトリでそろえると決定）。
 
@@ -45,10 +45,14 @@ target/release/kirimasim-formal reg1 4 kirima/reg1.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-フォークの基準は Rust 4件、CLI 8件、[サンプル境界・台帳](kirima/boundaries.py) 6件、同期処理 8件です。上流 BMC の反例再検証と仮定検査も実行します。最小例は終了値0、`BOUNDED_SAFE`、`cp_one` が `COVERED` です。2つの実行ファイルは同じディレクトリに置きます。初期評価は Linux x86-64、svlang v0.9.0、CaDiCaL rel-3.0.1、Bitwuzla 無効です。
+[取り込み時のLinux試験](https://github.com/kurochan001/kirimasim-formal/actions/runs/52635433369)は39件です。generate 対応を含む版では Rust 5件、CLI 8件、[サンプル境界・台帳](kirima/boundaries.py) 10件、同期処理8件、反例再検証1件、仮定検査12件の計44件になります。最小例は終了値0、`BOUNDED_SAFE`、`cp_one` が `COVERED` です。2つの実行ファイルは同じディレクトリに置きます。単体 CaDiCaL rel-3.0.1 を使い、Bitwuzla は無効です。
+
+反例再検証は `informal-cert` に移動しました。フィルターが0件でも Cargo は成功するため、[試験スクリプト](kirima/check.sh) で対象の成功を確認します。4枠での段階起動時にメモリ使用量が急増したため、仮定検査12件に限り `INFORMAL_PORTFOLIO_STAGED=0` を指定します。通常の CLI の設定は維持しています。
 
 ## 判断を誤りやすい箇所
 
+- [#10](https://github.com/kurochan001/kirimasim-formal/issues/10) は上流の更新後も再現します。追加 CLI はマクロ展開後の generate 制御式で `inside`、`==?`、`!=?` を検出すると終了値2で停止します。上流シェルにはこの対策がありません。解除する前に、最小例で時点1の反例が出ることと、評価不能な条件が黙って落ちないことを確認します。
+- [#8](https://github.com/kurochan001/kirimasim-formal/issues/8) の階層名は、Tcl の一覧、JSON、VCD のファイル名で表記が異なります。ID は `counts[2].cp` のように保持し、波形は `vcd` 欄のパスから読みます。別の目標と同じファイルを参照した場合は終了値3です。
 - `TOP DEPTH SOURCE.sv NEW_DIR` の順に渡します。深さは2〜256サンプル。深さ3は時点0・1・2で、Tcl の `-bound` は2です。初回だけのリセット条件は SV に書き、`reset -none` を維持します。
 - 追加 CLI は `informal-bmc` を選択します。上流には帰納法や IC3 もあります。現行の有界判定を `PROVEN` に昇格させる根拠には使えません。
 - 上流のシェルは反例があっても終了値0になり得ます。`stdout.log` の `KF_ALL` と種別ごとの一覧、`raw.json`、`work/*.vcd`、最後に `report.json` を照合します。assume は Tcl から取得します。現在の CLI は VCD の存在とサイズを確認します。信号値の再計算は呼び出し側の役割です。
@@ -60,6 +64,6 @@ cat "$tmp/run/report.json"
 2. **追加済みの境界試験を維持する。** 時点0だけ合法な場合には、時点0で発生した反例を残し、全体を `INCONSISTENT` とします。初期矛盾では反例を生成しません。時点1での違反と時点3での経路消失が共存する例でも両方の情報を保持します。
 3. **多ビット化に備える。** まず小さな同期 FIFO の占有数で、深さの境界、満杯時の書込み、ラベル、ベクターのビット順を検査します。階層 ID の扱いを拡張する際は同名ラベルを混同しない試験を加えます。
 
-上流 v0.2.1 の既知の検査結果として、`scripts/hygiene.sh` は上流単体でも `crates/informal-mcp/src/api/` の `prove.rs`（855行）と `apps.rs`（1018行）が850行を超えます。同期時は基準を緩めず、上流での解消と新しい指摘の有無を確認します。
+v0.2.1 で検出した Rust ファイルの行数超過は今回の取り込みで解消し、`scripts/hygiene.sh` が通りました。上流差分の `git diff --check` では VCD の末尾空白を検査する2ファイルと `ui/src/styles.css` 末尾の空行が報告されます。
 
 公開フォークです。再現例は公開可能な最小設計を使い、実案件の入力、生成波形、環境固有のパスをコミットから除外します。上流更新では [LICENSE](LICENSE) と [NOTICE](NOTICE) を保持します。上流への貢献手順は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。

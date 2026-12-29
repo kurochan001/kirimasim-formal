@@ -1,3 +1,16 @@
+//! Proof execution and solver configuration Tcl commands (`prove`, `check_fv`,
+//! `set_prove_time_limit`, `set_prove_per_property_time_limit`,
+//! `set_prove_total_time_limit`, `set_prove_effort`, `set_prove_orchestration`,
+//! `set_max_trace_length`, and `set_fml_var`).
+//!
+//! # Invariants
+//!
+//! - Per-invocation overrides (`-effort`, `-orchestration`, `-bound`,
+//!   `-per_property_time_limit`, `-total_time_limit`) are scoped to that single
+//!   `prove` / `check_fv` call and restore session defaults after completion.
+//! - Unrecognized vendor tuning flags are dropped with a diagnostic note while
+//!   semantically meaningful unsupported flags fail with an explicit error.
+
 use super::props::{prove_and_report, select, select_in};
 use super::{note, Args};
 use crate::session::{parse_duration, Effort, Kind, Orchestration, Session};
@@ -186,6 +199,63 @@ pub(super) fn set_prove_orchestration(s: &mut Session, a: &[String]) -> Result<V
     }
 }
 
+pub(super) fn set_prove_parallel(s: &mut Session, a: &[String]) -> Result<Value, String> {
+    match a.len() {
+        1 => {
+            let cur = if s.prove_parallel == 0 {
+                "auto".to_string()
+            } else {
+                s.prove_parallel.to_string()
+            };
+            Ok(cur.into())
+        }
+        2 => {
+            let raw = a[1].trim().to_ascii_lowercase();
+            s.prove_parallel = if matches!(raw.as_str(), "auto" | "0") {
+                0
+            } else if matches!(raw.as_str(), "off" | "seq" | "sequential") {
+                1
+            } else {
+                raw.parse::<usize>()
+                    .ok()
+                    .filter(|&n| n >= 1)
+                    .ok_or_else(|| {
+                        format!(
+                        "set_prove_parallel: positive integer or `auto`/`off` expected, not `{}`",
+                        a[1]
+                    )
+                    })?
+            };
+            Ok(().into())
+        }
+        _ => Err("set_prove_parallel: expected at most 1 argument".into()),
+    }
+}
+
+pub(super) fn set_prove_max_memory(s: &mut Session, a: &[String]) -> Result<Value, String> {
+    match a.len() {
+        1 => Ok(format_memory_short(s.max_memory_bytes).into()),
+        2 => {
+            let bytes = parse_memory_size("set_prove_max_memory", &a[1])?;
+            s.set_max_memory(bytes);
+            Ok(().into())
+        }
+        _ => Err("set_prove_max_memory: expected at most 1 argument".into()),
+    }
+}
+
+pub(super) fn set_proofgrid_jobs(s: &mut Session, a: &[String]) -> Result<Value, String> {
+    if let Some(raw) = a.get(1) {
+        let trimmed = raw.trim().to_ascii_lowercase();
+        if matches!(trimmed.as_str(), "auto" | "0") {
+            s.prove_parallel = 0;
+        } else if let Ok(n) = trimmed.parse::<usize>() {
+            s.prove_parallel = n.max(1);
+        }
+    }
+    Ok(().into())
+}
+
 pub(super) fn set_max_trace_length(s: &mut Session, a: &[String]) -> Result<Value, String> {
     match a.len() {
         1 => Ok(s
@@ -269,6 +339,76 @@ fn parse_opt_duration(cmd: &str, raw: &str) -> Result<Option<std::time::Duration
     }
     let d = parse_duration(raw).map_err(|e| format!("{cmd}: {e}"))?;
     Ok((!d.is_zero()).then_some(d))
+}
+
+fn format_memory_short(bytes: u64) -> String {
+    if bytes == 0 {
+        return "off".into();
+    }
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    const KIB: u64 = 1 << 10;
+    if bytes.is_multiple_of(GIB) {
+        format!("{}G", bytes / GIB)
+    } else if bytes.is_multiple_of(MIB) {
+        format!("{}M", bytes / MIB)
+    } else if bytes.is_multiple_of(KIB) {
+        format!("{}K", bytes / KIB)
+    } else {
+        bytes.to_string()
+    }
+}
+
+fn parse_memory_size(cmd: &str, raw: &str) -> Result<u64, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{cmd}: memory size or `off` expected"));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(lower.as_str(), "off" | "0" | "none" | "unlimited") {
+        return Ok(0);
+    }
+    let split = trimmed
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(trimmed.len());
+    let (num_str, unit_str) = trimmed.split_at(split);
+    if num_str.is_empty() {
+        return Err(format!("{cmd}: invalid memory size `{raw}`"));
+    }
+    let mult: u64 = match unit_str.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 1,
+        "k" | "kb" | "kib" => 1 << 10,
+        "m" | "mb" | "mib" => 1 << 20,
+        "g" | "gb" | "gib" => 1 << 30,
+        "t" | "tb" | "tib" => 1 << 40,
+        other => {
+            return Err(format!(
+                "{cmd}: unknown memory unit `{other}` in `{raw}` (expected B, K/KB, M/MB, G/GB, T/TB, or `off`)"
+            ));
+        }
+    };
+    if !num_str.contains('.') {
+        let n: u64 = num_str
+            .parse()
+            .map_err(|_| format!("{cmd}: invalid memory size `{raw}`"))?;
+        return n
+            .checked_mul(mult)
+            .ok_or_else(|| format!("{cmd}: memory size overflow `{raw}`"));
+    }
+    let n: f64 = num_str
+        .parse()
+        .map_err(|_| format!("{cmd}: invalid memory size `{raw}`"))?;
+    if !n.is_finite() || n < 0.0 {
+        return Err(format!("{cmd}: invalid memory size `{raw}`"));
+    }
+    let bytes = (n * mult as f64).round();
+    if n > 0.0 && bytes < 1.0 {
+        return Err(format!("{cmd}: memory size `{raw}` is less than 1 byte"));
+    }
+    if !bytes.is_finite() || bytes >= (u64::MAX as f64) {
+        return Err(format!("{cmd}: memory size overflow `{raw}`"));
+    }
+    Ok(bytes as u64)
 }
 
 fn parse_opt_trace_len(cmd: &str, raw: &str) -> Result<Option<u32>, String> {

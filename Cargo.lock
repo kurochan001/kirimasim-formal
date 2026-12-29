@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "informal-aig"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-ir",
@@ -608,14 +608,14 @@ dependencies = [
 
 [[package]]
 name = "informal-app-conn"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "informal-session",
 ]
 
 [[package]]
 name = "informal-app-csr"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "informal-app-conn",
  "informal-session",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "informal-app-protocol"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "informal-app-conn",
  "informal-session",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bdd"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bench"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-engine",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "informal-bitwuzla"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "cc",
@@ -669,7 +669,32 @@ dependencies = [
 
 [[package]]
 name = "informal-bmc"
-version = "0.2.1"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-cert",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "informal-car"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+]
+
+[[package]]
+name = "informal-cert"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -681,19 +706,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "informal-car"
-version = "0.2.1"
-dependencies = [
- "anyhow",
- "informal-aig",
- "informal-bmc",
- "informal-engine",
- "informal-sat",
-]
-
-[[package]]
 name = "informal-cli"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -711,7 +725,11 @@ dependencies = [
  "informal-ir",
  "informal-liveness",
  "informal-mcp",
+ "informal-orbit",
+ "informal-phase",
+ "informal-polysec",
  "informal-sat",
+ "informal-split",
  "informal-svlang",
  "informal-swarm",
  "informal-tcl",
@@ -721,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "informal-compat"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "informal-app-conn",
  "informal-app-csr",
@@ -737,28 +755,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-cone"
+version = "0.3.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-debug"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "informal-ir",
  "informal-session",
  "informal-svlang",
+ "informal-trace",
  "serde",
 ]
 
 [[package]]
 name = "informal-engine"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-ir",
+ "informal-pulse",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "informal-engines-ext"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -772,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "informal-fpv"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -785,6 +816,7 @@ dependencies = [
  "informal-debug",
  "informal-engine",
  "informal-engines-ext",
+ "informal-ir",
  "informal-liveness",
  "informal-session",
  "informal-svlang",
@@ -797,8 +829,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-hotcut"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-hwmcc"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -816,7 +861,7 @@ dependencies = [
 
 [[package]]
 name = "informal-ic3"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -827,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "informal-imc"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -838,15 +883,26 @@ dependencies = [
 
 [[package]]
 name = "informal-ir"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "serde",
+ "serde_json",
+ "sha2",
  "thiserror 1.0.69",
 ]
 
 [[package]]
+name = "informal-kind"
+version = "0.3.1"
+dependencies = [
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+]
+
+[[package]]
 name = "informal-liberty"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "serde",
  "thiserror 1.0.69",
@@ -854,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "informal-liveness"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
@@ -865,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "informal-llm"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -880,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "informal-mcp"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "informal-bmc",
  "informal-engine",
@@ -893,23 +949,87 @@ dependencies = [
 ]
 
 [[package]]
-name = "informal-sat"
-version = "0.2.1"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "informal-session"
-version = "0.2.1"
+name = "informal-orbit"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
  "informal-bmc",
  "informal-engine",
  "informal-ir",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
+name = "informal-phase"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
+name = "informal-polysec"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-engine",
+ "informal-ir",
+ "serde",
+]
+
+[[package]]
+name = "informal-pulse"
+version = "0.3.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "informal-repair"
+version = "0.3.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "informal-sat"
+version = "0.3.1"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "informal-session"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-cone",
+ "informal-engine",
+ "informal-hotcut",
+ "informal-ir",
  "informal-liberty",
+ "informal-polysec",
+ "informal-repair",
+ "informal-sat",
  "informal-svlang",
+ "informal-taint",
  "informal-trace",
  "informal-upf",
  "libc",
@@ -918,8 +1038,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "informal-split"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "informal-aig",
+ "informal-bmc",
+ "informal-engine",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+]
+
+[[package]]
 name = "informal-svlang"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "informal-ir",
  "informal-liberty",
@@ -932,36 +1065,49 @@ dependencies = [
 
 [[package]]
 name = "informal-swarm"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
  "informal-bmc",
  "informal-engine",
  "informal-sat",
+ "serde",
+]
+
+[[package]]
+name = "informal-taint"
+version = "0.3.1"
+dependencies = [
+ "informal-aig",
+ "informal-bmc",
+ "informal-ir",
+ "informal-sat",
+ "serde",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "informal-tcl"
-version = "0.2.1"
+version = "0.3.1"
 
 [[package]]
 name = "informal-trace"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "informal-aig",
+ "informal-ir",
 ]
 
 [[package]]
 name = "informal-upf"
-version = "0.2.1"
+version = "0.3.1"
 dependencies = [
  "informal-sat",
  "informal-tcl",
  "regex",
  "serde",
- "serde_json",
  "thiserror 1.0.69",
 ]
 
@@ -1480,8 +1626,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sv-aiger"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-btor2",
  "sv-netlist",
@@ -1489,13 +1635,13 @@ dependencies = [
 
 [[package]]
 name = "sv-bigint"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 
 [[package]]
 name = "sv-btor2"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-netlist",
  "sv-semantic",
@@ -1503,8 +1649,8 @@ dependencies = [
 
 [[package]]
 name = "sv-checks"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-fxhash",
  "sv-scopes",
@@ -1513,8 +1659,8 @@ dependencies = [
 
 [[package]]
 name = "sv-expr"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-bigint",
  "sv-fxhash",
@@ -1524,13 +1670,13 @@ dependencies = [
 
 [[package]]
 name = "sv-fxhash"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 
 [[package]]
 name = "sv-ir"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-bigint",
  "sv-fxhash",
@@ -1539,13 +1685,13 @@ dependencies = [
 
 [[package]]
 name = "sv-lexer"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 
 [[package]]
 name = "sv-netlist"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-semantic",
  "sv-syntax",
@@ -1553,16 +1699,16 @@ dependencies = [
 
 [[package]]
 name = "sv-preprocessor"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-lexer",
 ]
 
 [[package]]
 name = "sv-scopes"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-fxhash",
  "sv-syntax",
@@ -1570,8 +1716,8 @@ dependencies = [
 
 [[package]]
 name = "sv-semantic"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-bigint",
  "sv-checks",
@@ -1586,13 +1732,13 @@ dependencies = [
 
 [[package]]
 name = "sv-source"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 
 [[package]]
 name = "sv-sva"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-expr",
  "sv-fxhash",
@@ -1602,8 +1748,8 @@ dependencies = [
 
 [[package]]
 name = "sv-syntax"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-lexer",
  "sv-preprocessor",
@@ -1611,8 +1757,8 @@ dependencies = [
 
 [[package]]
 name = "sv-yosys"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-netlist",
  "sv-semantic",
@@ -1620,8 +1766,8 @@ dependencies = [
 
 [[package]]
 name = "svlang"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "sv-aiger",
  "sv-btor2",
@@ -1636,8 +1782,8 @@ dependencies = [
 
 [[package]]
 name = "svlang-lint"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "regex",
  "svlang",
@@ -1646,8 +1792,8 @@ dependencies = [
 
 [[package]]
 name = "svlang-model"
-version = "0.9.0"
-source = "git+https://github.com/mayurkubavat/svlang.git?tag=v0.9.0#266a4ed837d45779e364d285ccdd2986699cee87"
+version = "0.10.5"
+source = "git+https://github.com/mayurkubavat/svlang.git?rev=6c25f244abad07c8b39b214c51b49d47beedcb2d#6c25f244abad07c8b39b214c51b49d47beedcb2d"
 dependencies = [
  "svlang",
 ]

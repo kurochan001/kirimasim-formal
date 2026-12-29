@@ -6,25 +6,34 @@ use informal_ir::Op;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
+/// One input or output pin on a [`SchematicNode`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SchematicPort {
+    /// Stable port identifier (`"<node_id>.<pin>"`).
     pub id: String,
+    /// Display label rendered inside the schematic symbol.
     pub label: String,
-    /// `"in"` or `"out"`.
+    /// Port direction: `"in"` or `"out"`.
     pub dir: &'static str,
 }
 
+/// One node in an extracted RTL/Btor2 cone-of-influence [`SchematicGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SchematicNode {
+    /// Stable node identifier (`"n<btor_id>"`).
     pub id: String,
+    /// Short display label for the node.
     pub label: String,
     /// Full hierarchical signal name when this node corresponds to an RTL net/state/input.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal: Option<String>,
     /// `"input"`, `"register"`, `"mux"`, `"arith"`, `"cmp"`, `"logic"`, `"const"`, or `"target"`.
     pub kind: &'static str,
+    /// Underlying Btor2 operator name.
     pub op: String,
+    /// Bit width of the node's output wire.
     pub width: u32,
+    /// Sequential register distance from the target property (`0` = same cycle).
     pub distance: u32,
     /// `true` if this node lies on the active `why_cex` backward causal slice.
     pub causal: bool,
@@ -35,28 +44,44 @@ pub struct SchematicNode {
     /// Power domain name owning this node when IEEE 1801 UPF/CPF is loaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub power_domain: Option<String>,
+    /// Input and output ports attached to this node.
     pub ports: Vec<SchematicPort>,
 }
 
+/// Directed wire connecting two [`SchematicPort`] endpoints in a [`SchematicGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SchematicEdge {
+    /// Stable edge identifier (`"e<index>"`).
     pub id: String,
+    /// Driving node identifier.
     pub source: String,
+    /// Driving port identifier.
     pub source_port: String,
+    /// Driven node identifier.
     pub target: String,
+    /// Driven port identifier.
     pub target_port: String,
+    /// Wire width in bits.
     pub width: u32,
+    /// `true` when the Btor2 reference carries a bitwise negation bubble.
     pub inverted: bool,
+    /// `true` when both endpoints lie on the active causal slice.
     pub causal: bool,
+    /// Driving RTL signal path when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal: Option<String>,
 }
 
+/// Bounded, port-aware RTL schematic subgraph returned by [`schematic`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SchematicGraph {
+    /// Maximum sequential register depth traversed from the target.
     pub max_depth: u32,
+    /// `true` if traversal hit the node-count cap before exhausting the cone.
     pub truncated: bool,
+    /// Extracted schematic nodes.
     pub nodes: Vec<SchematicNode>,
+    /// Directed connections between [`Self::nodes`].
     pub edges: Vec<SchematicEdge>,
 }
 
@@ -176,7 +201,13 @@ pub fn schematic(
 
         let width = l.sort.and_then(|s| m.width(s)).unwrap_or(1);
         let (kind, sym_op, hotspot) = classify_op(l.op, width);
-        let sig_opt = l.symbol.clone();
+        let sig_opt = l.symbol.as_deref().map(|s| {
+            if l.op == Op::State {
+                s.strip_suffix("$arst").unwrap_or(s).to_string()
+            } else {
+                s.to_string()
+            }
+        });
         let label = match (&sig_opt, l.op) {
             (Some(s), Op::Input | Op::State) => s.rsplit('.').next().unwrap_or(s).to_string(),
             (Some(s), _) => format!("{} ({sym_op})", s.rsplit('.').next().unwrap_or(s)),
@@ -339,8 +370,10 @@ pub fn schematic(
     })
 }
 
+/// One input, register, or memory inside a property's cone of influence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConeSignal {
+    /// Full hierarchical signal name as recorded in the Btor2 model.
     pub name: String,
     /// Bits; 0 for a memory.
     pub width: u32,
@@ -394,11 +427,18 @@ pub fn cone(btor: &str) -> Result<Vec<ConeSignal>, String> {
             if l.op == Op::State {
                 registers.push(id);
             }
-            let Some(name) = &l.symbol else { continue };
+            let Some(raw_name) = l.symbol.as_deref() else {
+                continue;
+            };
+            let name = if l.op == Op::State {
+                raw_name.strip_suffix("$arst").unwrap_or(raw_name)
+            } else {
+                raw_name
+            };
             let width = l.sort.and_then(|s| m.width(s));
             let leaf = name.rsplit('.').next().unwrap_or(name);
             out.push(ConeSignal {
-                name: name.clone(),
+                name: name.to_string(),
                 width: width.unwrap_or(0),
                 kind: match (l.op, width) {
                     (Op::Input, _) => "input",

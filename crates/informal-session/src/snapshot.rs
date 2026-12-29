@@ -16,18 +16,33 @@ pub type SnapshotSlot = Arc<Mutex<Arc<SessionSnapshot>>>;
 /// Thread-safe, immutable snapshot of a [`Session`]'s queryable state.
 #[derive(Debug, Clone)]
 pub struct SessionSnapshot {
+    /// Current analyzed design files, parameters, and top module.
     pub design: Design,
+    /// Whether the design has been elaborated.
     pub elaborated: bool,
+    /// Configured clocks in the session.
     pub clocks: Vec<Clock>,
+    /// Configured reset expression, if any.
     pub reset: Option<String>,
+    /// Initial value policy for non-resettable registers (`0`, `1`, or `x`).
+    pub non_resettable_regs: informal_svlang::NonResettableRegs,
+    /// All properties registered in the session.
     pub props: Vec<Property>,
+    /// All formal tasks defined in the session.
     pub tasks: Vec<Task>,
+    /// Name of the currently active task.
     pub current_task: String,
+    /// Default per-property time limit.
     pub time_limit: Duration,
+    /// Names of engines configured in the session.
     pub engine_names: Vec<String>,
+    /// Working directory for temporary models and traces.
     pub workdir: PathBuf,
+    /// Most recent environment consistency check result, if run.
     pub environment: Option<Environment>,
+    /// Elaborated module instance hierarchy.
     pub hierarchy: Vec<informal_svlang::Instance>,
+    /// Serialized JSON view of the session for front-end inspection.
     pub session_json: serde_json::Value,
 }
 
@@ -40,6 +55,7 @@ impl SessionSnapshot {
             elaborated: s.elaborated,
             clocks: s.clocks.clone(),
             reset: s.reset.clone(),
+            non_resettable_regs: s.non_resettable_regs,
             props: s.props.clone(),
             tasks: s.tasks.clone(),
             current_task: s.current_task.clone(),
@@ -132,6 +148,17 @@ impl SessionSnapshot {
         );
         for [name, kind, status, engine, detail] in self.report_rows_of(task) {
             s += &format!("{name:<28} {kind:<7} {status:<13} {engine:<10} {detail}\n");
+        }
+        for t in self
+            .tasks
+            .iter()
+            .filter(|t| task.is_none_or(|want| t.name == want))
+        {
+            if let Some(err) = &t.task_error {
+                if err.contains('\n') {
+                    s += &format!("\ntask error ({}):\n{err}\n", t.name);
+                }
+            }
         }
         s
     }

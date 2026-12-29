@@ -1,3 +1,19 @@
+//! Design setup Tcl commands for both JasperGold (`analyze`, `elaborate`,
+//! `clock`, `reset`, `clear`, `get_design_info`) and VC Formal (`read_file`,
+//! `analyze`, `elaborate`, `create_clock`, `create_reset`, `set_blackbox`,
+//! `set_fml_appmode`), plus shared `set_lowering`.
+//!
+//! # Invariants
+//!
+//! - Compile arguments and filelists (`-f`, `-F`, `-C`, `+incdir+`, `+define+`,
+//!   `-v`, `-y`, `+libext+`, `-timescale`, `-pvalue+`) are parsed through
+//!   `informal_svlang::filelist` so JG and VCF resolve paths and defines
+//!   identically.
+//! - Paths are canonicalized where possible so elaboration resolves sources
+//!   consistently regardless of the session work directory.
+//! - Any lowering relaxation or design mutation invalidates `Session::elaborated`
+//!   so subsequent `elaborate` or `prove` runs never reuse stale netlists.
+
 use super::{note, Args};
 use crate::session::{glob, Clock, Session};
 use informal_tcl::Value;
@@ -93,15 +109,78 @@ pub(super) fn set_lowering(s: &mut Session, a: &[String]) -> Result<Value, Strin
         if s.design.verify_initial_checks {
             msg.push_str(" verify_initial_checks on");
         }
+        if s.design.strict_isunknown {
+            msg.push_str(" strict_isunknown on");
+        }
+        if s.design.strict_case_eq {
+            msg.push_str(" strict_case_eq on");
+        }
+        if s.blast_max_bits != Some(informal_svlang::BLAST_MAX_BITS) {
+            match s.blast_max_bits {
+                Some(n) => msg.push_str(&format!(" blast_max_bits {n}")),
+                None => msg.push_str(" blast_max_bits off"),
+            }
+        }
+        if !s.async_progress {
+            msg.push_str(" async_progress off");
+        }
+        if !s.transparent_async_reset {
+            msg.push_str(" transparent_async_reset off");
+        }
         return Ok(Value::from(msg));
     };
+    if name == "blast_max_bits" {
+        match a.get(2).map(String::as_str) {
+            None => {
+                return Ok(Value::from(match s.blast_max_bits {
+                    Some(n) => n.to_string(),
+                    None => "off".to_string(),
+                }));
+            }
+            Some("off" | "none" | "0") => s.blast_max_bits = None,
+            Some(v) => {
+                let n = v.parse::<usize>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                    format!("set_lowering blast_max_bits: positive bit budget or off, not `{v}`")
+                })?;
+                s.blast_max_bits = Some(n);
+            }
+        }
+        s.lp.invalidate_formal_waivers();
+        return Ok(().into());
+    }
+    if name == "async_progress" {
+        match a.get(2).map(String::as_str) {
+            Some("on") => s.async_progress = true,
+            Some("off") => s.async_progress = false,
+            None => return Ok(Value::from(state(s.async_progress))),
+            Some(v) => return Err(format!("set_lowering async_progress: on or off, not `{v}`")),
+        }
+        s.lp.invalidate_formal_waivers();
+        return Ok(().into());
+    }
+    if name == "transparent_async_reset" {
+        match a.get(2).map(String::as_str) {
+            Some("on") => s.transparent_async_reset = true,
+            Some("off") => s.transparent_async_reset = false,
+            None => return Ok(Value::from(state(s.transparent_async_reset))),
+            Some(v) => {
+                return Err(format!(
+                    "set_lowering transparent_async_reset: on or off, not `{v}`"
+                ))
+            }
+        }
+        s.lp.invalidate_formal_waivers();
+        return Ok(().into());
+    }
     let option = match name.as_str() {
         "skip_initial_checks" => &mut s.design.skip_initial_checks,
         "verify_initial_checks" => &mut s.design.verify_initial_checks,
         "isunknown_is_false" => &mut s.design.isunknown_is_false,
+        "strict_isunknown" => &mut s.design.strict_isunknown,
+        "strict_case_eq" => &mut s.design.strict_case_eq,
         _ => {
             return Err(format!(
-            "set_lowering: unknown option {name}; options: skip_initial_checks, verify_initial_checks, isunknown_is_false"
+            "set_lowering: unknown option {name}; options: skip_initial_checks, verify_initial_checks, isunknown_is_false, strict_isunknown, strict_case_eq, blast_max_bits, async_progress, transparent_async_reset"
         ))
         }
     };
@@ -190,6 +269,7 @@ pub(super) fn jg_elaborate(s: &mut Session, a: &[String]) -> Result<Value, Strin
             ("-bbox_i", 1),
             ("-bbox_mul", 1),
             ("-bbox_a", 1),
+            ("-bbox_a_bits", 1),
             ("-disable_auto_bbox", 0),
             ("-create_related_covers", 1),
             ("-no_preconditions", 0),
@@ -237,6 +317,7 @@ pub(super) fn jg_elaborate(s: &mut Session, a: &[String]) -> Result<Value, Strin
     if a.flag("-disable_auto_bbox") {
         s.design.bbox_mul = None;
         s.design.bbox_a = None;
+        s.design.bbox_a_bits = None;
     }
     if let Some(v) = a.val("-bbox_mul") {
         let n = v.parse::<u32>().ok().filter(|&n| n >= 1).ok_or_else(|| {
@@ -250,6 +331,12 @@ pub(super) fn jg_elaborate(s: &mut Session, a: &[String]) -> Result<Value, Strin
                 format!("elaborate -bbox_a: positive word count expected, not `{v}`")
             })?;
         s.design.bbox_a = Some(n);
+    }
+    if let Some(v) = a.val("-bbox_a_bits") {
+        let n = v.parse::<usize>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+            format!("elaborate -bbox_a_bits: positive bit count expected, not `{v}`")
+        })?;
+        s.design.bbox_a_bits = Some(n);
     }
     let mut bbox = s.design.analyze_bbox.clone();
     for m in list("-bbox_m") {
@@ -271,6 +358,8 @@ pub(super) fn clock_cmd(s: &mut Session, a: &[String]) -> Result<Value, String> 
             ("-both_edges", 0),
             ("-none", 0),
             ("-clear", 0),
+            ("-async", 0),
+            ("-free", 0),
             ("-factor", 1),
             ("-phase", 1),
         ],
@@ -278,6 +367,48 @@ pub(super) fn clock_cmd(s: &mut Session, a: &[String]) -> Result<Value, String> 
     )?;
     if a.flag("-none") || a.flag("-clear") {
         s.clocks.clear();
+        s.clock_periods.clear();
+        s.async_clock_groups.clear();
+        return Ok(().into());
+    }
+    if a.flag("-async") || a.flag("-free") {
+        let mut sigs: Vec<String> = Vec::new();
+        for tok in a.pos.iter().flat_map(|w| w.split_whitespace()) {
+            if !sigs.iter().any(|x| x == tok) {
+                sigs.push(tok.to_string());
+            }
+        }
+        if sigs.is_empty() {
+            return Err("clock -async: at least one clock signal required".into());
+        }
+        let old_clocks = s.clocks.clone();
+        let old_periods = s.clock_periods.clone();
+        let old_async = s.async_clock_groups.clone();
+        for g in &mut s.async_clock_groups {
+            g.retain(|c| !sigs.iter().any(|x| x == c));
+        }
+        s.async_clock_groups.retain(|g| !g.is_empty());
+        s.async_clock_groups.push(sigs.clone());
+        for sig in &sigs {
+            s.clock_periods.remove(sig);
+            if let Some(existing) = s.clocks.iter_mut().find(|c| &c.signal == sig) {
+                existing.factor = 1;
+                existing.phase = 0;
+            } else {
+                s.clocks.push(Clock {
+                    signal: sig.clone(),
+                    edge: "posedge",
+                    factor: 1,
+                    phase: 0,
+                });
+            }
+        }
+        if let Err(e) = s.check_reset_and_clocks() {
+            s.clocks = old_clocks;
+            s.clock_periods = old_periods;
+            s.async_clock_groups = old_async;
+            return Err(e);
+        }
         return Ok(().into());
     }
     if a.flag("-both_edges") {
@@ -296,9 +427,17 @@ pub(super) fn clock_cmd(s: &mut Session, a: &[String]) -> Result<Value, String> 
     };
     let factor = number("-factor", 1)?.unwrap_or(1);
     let phase = number("-phase", 0)?.unwrap_or(0);
+    let old_clocks = s.clocks.clone();
+    let old_periods = s.clock_periods.clone();
+    let old_async = s.async_clock_groups.clone();
     for sig in &a.pos {
-        // Declaring a clock again replaces its ratio.
+        // Declaring a deterministic clock replaces its ratio and removes it from async groups.
         s.clocks.retain(|c| &c.signal != sig);
+        s.clock_periods.remove(sig);
+        for g in &mut s.async_clock_groups {
+            g.retain(|c| c != sig);
+        }
+        s.async_clock_groups.retain(|g| !g.is_empty());
         s.clocks.push(Clock {
             signal: sig.clone(),
             edge: "posedge",
@@ -307,11 +446,13 @@ pub(super) fn clock_cmd(s: &mut Session, a: &[String]) -> Result<Value, String> 
         });
     }
     if let Err(e) = s.check_reset_and_clocks() {
-        s.clocks.truncate(s.clocks.len() - a.pos.len());
+        s.clocks = old_clocks;
+        s.clock_periods = old_periods;
+        s.async_clock_groups = old_async;
         return Err(e);
     }
     if s.clocks.len() > 1 {
-        note("clock: several clocks; when the design uses more than one, the model drives them with one step per half period of a -factor 1 clock");
+        note("clock: several clocks; aligned single-edge clocks compress onto their active-edge grid, otherwise one step per half period of a -factor 1 clock");
     }
     Ok(().into())
 }
@@ -319,21 +460,40 @@ pub(super) fn clock_cmd(s: &mut Session, a: &[String]) -> Result<Value, String> 
 pub(super) fn reset(s: &mut Session, a: &[String]) -> Result<Value, String> {
     let a = Args::parse(
         a,
-        &[("-expression", 1), ("-expr", 1), ("-none", 0)],
-        &[("-non_resettable_regs", 1), ("-analyze_only", 0)],
+        &[
+            ("-expression", 1),
+            ("-expr", 1),
+            ("-none", 0),
+            ("-non_resettable_regs", 1),
+        ],
+        &[("-analyze_only", 0)],
     )?;
-    let old = s.reset.clone();
-    s.reset = if a.flag("-none") {
-        None
-    } else if let Some(e) = a.val("-expression").or(a.val("-expr")) {
-        Some(e.to_string())
-    } else if !a.pos.is_empty() {
-        Some(a.pos.join(" "))
-    } else {
-        return Ok(s.reset.clone().unwrap_or_default().into());
+    let old_reset = s.reset.clone();
+    let old_nr = s.non_resettable_regs;
+    let nr_opt = match a.val("-non_resettable_regs") {
+        Some(raw) => Some(informal_svlang::NonResettableRegs::parse(raw)?),
+        None => None,
     };
+    let has_reset_arg =
+        a.flag("-none") || a.val("-expression").or(a.val("-expr")).is_some() || !a.pos.is_empty();
+    if !has_reset_arg && nr_opt.is_none() {
+        return Ok(s.reset.clone().unwrap_or_default().into());
+    }
+    if has_reset_arg {
+        s.reset = if a.flag("-none") {
+            None
+        } else if let Some(e) = a.val("-expression").or(a.val("-expr")) {
+            Some(e.to_string())
+        } else {
+            Some(a.pos.join(" "))
+        };
+    }
+    if let Some(nr) = nr_opt {
+        s.non_resettable_regs = nr;
+    }
     if let Err(e) = s.check_reset_and_clocks() {
-        s.reset = old;
+        s.reset = old_reset;
+        s.non_resettable_regs = old_nr;
         return Err(e);
     }
     s.lp.invalidate_formal_waivers();
@@ -475,15 +635,105 @@ pub(super) fn vcf_elaborate(s: &mut Session, a: &[String]) -> Result<Value, Stri
     Ok(s.design.top.clone().unwrap_or_default().into())
 }
 
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+fn normalize_clock_periods(
+    clocks: &mut [Clock],
+    periods: &std::collections::BTreeMap<String, f64>,
+) -> Result<(), String> {
+    let entries: Vec<(usize, f64)> = clocks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| periods.get(&c.signal).copied().map(|p| (i, p)))
+        .collect();
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if entries.len() == 1 {
+        clocks[entries[0].0].factor = 1;
+        return Ok(());
+    }
+    let min_p = entries
+        .iter()
+        .map(|&(_, p)| p)
+        .fold(f64::INFINITY, f64::min);
+    let ratios: Vec<f64> = entries.iter().map(|&(_, p)| p / min_p).collect();
+    for m in 1u64..=4096 {
+        let mut ints = Vec::with_capacity(ratios.len());
+        let mut exact = true;
+        for &r in &ratios {
+            let v = r * (m as f64);
+            let k = v.round();
+            if !k.is_finite() || k < 1.0 || (v - k).abs() > 1e-6 * v.max(1.0) {
+                exact = false;
+                break;
+            }
+            ints.push(k as u64);
+        }
+        if exact {
+            let g = ints.iter().copied().fold(0u64, gcd_u64);
+            if g > 0 && ints.iter().all(|&k| k / g <= 4096) {
+                for (&(idx, _), &k) in entries.iter().zip(&ints) {
+                    clocks[idx].factor = (k / g).max(1) as u32;
+                }
+                return Ok(());
+            }
+        }
+    }
+    Err(
+        "create_clock: clock periods do not form an exact integer ratio within factor 4096 (use `clock -async` for unrelated/asynchronous clocks)"
+            .to_string(),
+    )
+}
+
 pub(super) fn create_clock(s: &mut Session, a: &[String]) -> Result<Value, String> {
     let a = Args::parse(a, &[("-period", 1), ("-initial", 1)], &[("-name", 1)])?;
     let sig = a.pos.first().ok_or("create_clock: clock signal required")?;
+    let period = match a.val("-period") {
+        None => None,
+        Some(raw) => {
+            let p = raw
+                .parse::<f64>()
+                .ok()
+                .filter(|p| p.is_finite() && *p > 0.0)
+                .ok_or_else(|| {
+                    format!("create_clock: -period requires a positive number, not `{raw}`")
+                })?;
+            Some(p)
+        }
+    };
+    let old_clocks = s.clocks.clone();
+    let old_periods = s.clock_periods.clone();
+    let old_async = s.async_clock_groups.clone();
+    s.clocks.retain(|c| &c.signal != sig);
+    for g in &mut s.async_clock_groups {
+        g.retain(|c| c != sig);
+    }
+    s.async_clock_groups.retain(|g| !g.is_empty());
     s.clocks.push(Clock {
         signal: sig.clone(),
         edge: "posedge",
         factor: 1,
         phase: 0,
     });
+    if let Some(p) = period {
+        s.clock_periods.insert(sig.clone(), p);
+    } else {
+        s.clock_periods.remove(sig);
+    }
+    if let Err(e) = normalize_clock_periods(&mut s.clocks, &s.clock_periods)
+        .and_then(|()| s.check_reset_and_clocks())
+    {
+        s.clocks = old_clocks;
+        s.clock_periods = old_periods;
+        s.async_clock_groups = old_async;
+        return Err(e);
+    }
     Ok(().into())
 }
 

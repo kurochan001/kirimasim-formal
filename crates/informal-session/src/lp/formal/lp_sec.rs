@@ -4,7 +4,7 @@
 //! - `-sec`: instruments `imp` (power-aware RTL + UPF) in `PaMode::SingleCopySec`
 //!   (UPF isolation clamping, retention shadow flops, and power-off corruption of
 //!   non-retained flops) and proves equivalence against golden non-PG `spec` via
-//!   [`crate::sec::prove_sec_from_btor`].
+//!   `crate::sec::prove_sec_from_btor`.
 //! - `-lec`: instruments `spec` (RTL + UPF) in `PaMode::IsoClampOnly` (UPF
 //!   isolation clamping) and proves 1-cycle combinational equivalence against
 //!   synthesized gate-level `imp` (with physical stdcell ISO/LS cells).
@@ -100,6 +100,9 @@ fn run_lp_equiv(s: &mut Session, lec: bool) -> Result<(), String> {
         reset: effective_reset.clone(),
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
+        strict_isunknown: s.design.strict_isunknown,
+        strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
     };
     let spec_cd = informal_svlang::compile_cached(s.sec.spec_compiled.as_ref(), &base_spec)
@@ -126,6 +129,9 @@ fn run_lp_equiv(s: &mut Session, lec: bool) -> Result<(), String> {
         reset: effective_reset,
         skip_initial_checks: s.design.skip_initial_checks,
         isunknown_is_false: s.design.isunknown_is_false,
+        strict_isunknown: s.design.strict_isunknown,
+        strict_case_eq: s.design.strict_case_eq,
+        transparent_async_reset: s.transparent_async_reset,
         ..Default::default()
     };
     let imp_cd = informal_svlang::compile_cached(s.sec.imp_compiled.as_ref(), &base_imp)

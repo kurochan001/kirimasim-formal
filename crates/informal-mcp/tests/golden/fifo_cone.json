@@ -26,6 +26,13 @@
     {
       "distance": 0,
       "helper": false,
+      "kind": "input",
+      "name": "fifo.rst_n",
+      "width": 1
+    },
+    {
+      "distance": 0,
+      "helper": false,
       "kind": "register",
       "name": "fifo.u_rp.p",
       "width": 2
@@ -70,13 +77,6 @@
       "helper": false,
       "kind": "input",
       "name": "fifo.push",
-      "width": 1
-    },
-    {
-      "distance": 1,
-      "helper": false,
-      "kind": "input",
-      "name": "fifo.rst_n",
       "width": 1
     },
     {

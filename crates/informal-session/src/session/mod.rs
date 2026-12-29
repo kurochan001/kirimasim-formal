@@ -13,9 +13,13 @@
 //! copy with only its target line and all assumptions, and runs through
 //! the engine portfolio on its own.
 
+mod backpressure;
 mod elaborate;
 mod orchestrate;
+mod orchestrate_multi;
+mod orchestrate_passes;
 mod prove;
+mod prove_abs;
 mod tasks;
 mod types;
 mod vacuity_env;
@@ -33,6 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 impl Session {
+    /// Creates a new formal verification session using `engines` and temporary working directory `workdir`.
     pub fn new(engines: Vec<Arc<dyn Engine>>, workdir: PathBuf) -> Self {
         // Absolute, so that paths written into it stay valid.
         let workdir = std::path::absolute(&workdir).unwrap_or(workdir);
@@ -40,7 +45,13 @@ impl Session {
             design: Design::default(),
             elaborated: false,
             clocks: Vec::new(),
+            clock_periods: std::collections::BTreeMap::new(),
+            async_clock_groups: Vec::new(),
+            async_progress: true,
+            transparent_async_reset: true,
+            blast_max_bits: Some(informal_svlang::BLAST_MAX_BITS),
             reset: None,
+            non_resettable_regs: informal_svlang::NonResettableRegs::X,
             props: Vec::new(),
             tasks: vec![Task::new(EMBEDDED)],
             current_task: EMBEDDED.to_string(),
@@ -48,6 +59,8 @@ impl Session {
             total_time_limit: None,
             effort: Effort::Standard,
             orchestration: Orchestration::Auto,
+            prove_parallel: 0,
+            max_memory_bytes: 0,
             max_trace_length: None,
             engine_filter: Vec::new(),
             workdir,
@@ -79,10 +92,19 @@ impl Session {
             overlay: crate::overlay::OverlayState::default(),
             assumed_from_assert: Vec::new(),
             counter_abstractions: Vec::new(),
+            memory_abstractions: Vec::new(),
             prove_bound: None,
             with_proof_core: false,
             last_lemma_stats: None,
             snapshot_slot: None,
+        }
+    }
+
+    /// Configure the process-wide soft memory budget in bytes (`0` disables it).
+    pub fn set_max_memory(&mut self, bytes: u64) {
+        self.max_memory_bytes = bytes;
+        if !self.dry_run {
+            informal_engine::memory::set_budget(bytes);
         }
     }
 
@@ -106,10 +128,12 @@ impl Session {
         let snapshot_slot = self.snapshot_slot.clone();
         let certificates = self.certificates.take();
         let (depth, pre, wit) = (self.environment_depth, self.preconditions, self.witnesses);
-        let (pc, pc_dir, pc_mode) = (
+        let (pc, pc_dir, pc_mode, pp, max_mem) = (
             self.prove_cache,
             self.prove_cache_dir.take(),
             self.prove_cache_mode,
+            self.prove_parallel,
+            self.max_memory_bytes,
         );
         *self = Session::new(engines, workdir);
         self.certificates = certificates;
@@ -119,6 +143,8 @@ impl Session {
         self.prove_cache = pc;
         self.prove_cache_dir = pc_dir;
         self.prove_cache_mode = pc_mode;
+        self.prove_parallel = pp;
+        self.max_memory_bytes = max_mem;
         self.dry_run = dry_run;
         self.stop = stop;
         self.sink = sink;
@@ -151,7 +177,25 @@ impl Session {
         witness: Option<&str>,
         depth: Option<u32>,
     ) -> Result<(String, usize), Option<String>> {
-        let clock = self.clocks.first().map_or("clk", |c| c.signal.as_str());
+        self.write_trace_with_cert(name, model, witness, depth)
+            .map(|(path, d, _)| (path, d))
+    }
+
+    /// [`Self::write_trace`], also returning any verified `Certificate::Trace`
+    /// recovered when BMC re-ran to produce the counterexample trace (e.g., when
+    /// a word-level engine such as `informal-wbmc` won without a bit-level witness).
+    pub(crate) fn write_trace_with_cert(
+        &self,
+        name: &str,
+        model: &Path,
+        witness: Option<&str>,
+        depth: Option<u32>,
+    ) -> Result<(String, usize, Option<informal_engine::Certificate>), Option<String>> {
+        let clocks: Vec<&str> = if self.clocks.is_empty() {
+            vec!["clk"]
+        } else {
+            self.clocks.iter().map(|c| c.signal.as_str()).collect()
+        };
         // Replay on the copy with named combinational nets when there is one.
         let with_nets = trace_model(model);
         let replay = if with_nets.is_file() {
@@ -160,15 +204,15 @@ impl Session {
             model
         };
         let from_winner = witness.and_then(trace::parse_witness).and_then(|w| {
-            match trace::replay_witness(replay, &w, name, clock) {
-                Ok(data) => Some((data, w.depth)),
+            match trace::replay_witness_multi(replay, &w, name, &clocks) {
+                Ok(data) => Some((data, w.depth, None)),
                 Err(e) => {
                     self.log(&format!("{name}: the engine's witness does not replay ({e:#}); re-running BMC for the trace"));
                     None
                 }
             }
         });
-        let (data, trace_depth) = match from_winner {
+        let (data, trace_depth, fallback_cert) = match from_winner {
             Some(t) => t,
             None => {
                 self.trace_reruns.fetch_add(1, Ordering::SeqCst);
@@ -177,12 +221,12 @@ impl Session {
                         "{name}: the winning engine gave no witness; tracing with a BMC re-run"
                     ));
                 }
-                let w = match self.trace_bmc(model, depth) {
-                    Ok(w) => w,
+                let (w, cert) = match self.trace_bmc(model, depth) {
+                    Ok(pair) => pair,
                     Err(e) => return Err(Some(format!("{e:#}"))),
                 };
-                match trace::replay_witness(replay, &w, name, clock) {
-                    Ok(data) => (data, w.depth),
+                match trace::replay_witness_multi(replay, &w, name, &clocks) {
+                    Ok(data) => (data, w.depth, cert),
                     Err(e) => return Err(Some(format!("{e:#}"))),
                 }
             }
@@ -203,15 +247,20 @@ impl Session {
             .ok()
             .and_then(|d| path.strip_prefix(d).ok().map(Path::to_path_buf))
             .unwrap_or(path);
-        Ok((shown.display().to_string(), trace_depth))
+        Ok((shown.display().to_string(), trace_depth, fallback_cert))
     }
 
-    /// A witness from informal-bmc on `model`, searching up to `depth` (64
-    /// frames when the winner did not say), within 30 s or the prove time
+    /// A witness and verified trace certificate from informal-bmc on `model`,
+    /// searching up to `depth` (unbounded within timeout when the winner did not
+    /// say, unless `max_trace_length` is set), within 30 s or the prove time
     /// limit if shorter.
-    fn trace_bmc(&self, model: &Path, depth: Option<u32>) -> anyhow::Result<trace::Witness> {
+    fn trace_bmc(
+        &self,
+        model: &Path,
+        depth: Option<u32>,
+    ) -> anyhow::Result<(trace::Witness, Option<informal_engine::Certificate>)> {
         let bmc = informal_bmc::Bmc {
-            max_depth: Some(depth.unwrap_or(64) as usize),
+            max_depth: depth.or(self.max_trace_length).map(|d| d as usize),
             step: 1,
         };
         let req = CheckRequest::new(
@@ -226,7 +275,7 @@ impl Session {
             &r.verdict,
             r.witness.as_deref().and_then(trace::parse_witness),
         ) {
-            (Verdict::Unsafe { .. }, Some(w)) => Ok(w),
+            (Verdict::Unsafe { .. }, Some(w)) => Ok((w, r.certificate)),
             (Verdict::Unsafe { .. }, None) => anyhow::bail!("informal-bmc gave no named witness"),
             (v, _) => anyhow::bail!("informal-bmc could not reproduce it ({})", v.label()),
         }
@@ -266,10 +315,17 @@ impl Session {
                 Status::Proven { engine, ms } | Status::Unreachable { engine, ms } => {
                     (engine.clone(), format!("{:.2} s", *ms as f64 / 1000.0))
                 }
-                Status::BoundedProven { engine, bound, ms } => (
-                    engine.clone(),
-                    format!("bound {bound} in {:.2} s", *ms as f64 / 1000.0),
-                ),
+                Status::BoundedProven { engine, bound, ms } => {
+                    let lbl = if self.is_liveness_prop(p) {
+                        "lasso step bound"
+                    } else {
+                        "bound"
+                    };
+                    (
+                        engine.clone(),
+                        format!("{lbl} {bound} in {:.2} s", *ms as f64 / 1000.0),
+                    )
+                }
                 Status::Cex { engine, depth, ms } | Status::Covered { engine, depth, ms } => (
                     engine.clone(),
                     format!(
@@ -311,6 +367,27 @@ impl Session {
         rows
     }
 
+    /// True when `p` is a liveness property (`s_eventually`, `s_until`, `strong(...)`).
+    pub(super) fn is_liveness_prop(&self, p: &Property) -> bool {
+        let orig = p.copy_of.as_deref().unwrap_or(&p.name);
+        if self
+            .elab
+            .as_ref()
+            .is_some_and(|d| d.properties.iter().any(|f| f.name == orig && f.liveness))
+        {
+            return true;
+        }
+        let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+        ["s_eventually", "s_until", "s_until_with", "strong"]
+            .iter()
+            .any(|word| {
+                p.expr.match_indices(word).any(|(i, _)| {
+                    !p.expr[..i].chars().next_back().is_some_and(ident)
+                        && !p.expr[i + word.len()..].chars().next().is_some_and(ident)
+                })
+            })
+    }
+
     /// A JasperGold-style summary table.
     pub fn report(&self) -> String {
         self.report_of(None)
@@ -324,6 +401,17 @@ impl Session {
         );
         for [name, kind, status, engine, detail] in self.report_rows_of(task) {
             s += &format!("{name:<28} {kind:<7} {status:<13} {engine:<10} {detail}\n");
+        }
+        for t in self
+            .tasks
+            .iter()
+            .filter(|t| task.is_none_or(|want| t.name == want))
+        {
+            if let Some(err) = &t.task_error {
+                if err.contains('\n') {
+                    s += &format!("\ntask error ({}):\n{err}\n", t.name);
+                }
+            }
         }
         s
     }
@@ -348,6 +436,21 @@ impl Session {
             s.push('\n');
         }
         s
+    }
+}
+
+/// Produce a concise single-line provenance-bearing summary of a task-level
+/// lowering error so property rows never duplicate multi-line walls of text.
+pub(super) fn concise_lowering_error(err: &str) -> String {
+    let mut lines = err.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(first) = lines.next() else {
+        return err.trim().to_string();
+    };
+    let extra = lines.count();
+    if extra == 0 {
+        first.to_string()
+    } else {
+        format!("{first} (+{extra} more; see task error)")
     }
 }
 
@@ -466,18 +569,43 @@ pub(super) fn check_operators(expr: &str) -> Result<(), String> {
     }
 }
 
-/// Tcl `string match` style glob.
+/// Tcl `string match` style glob (`*` matches any sequence, `?` matches one character).
+///
+/// Uses a two-pointer wildcard matcher ($O(n \cdot m)$ worst-case, $O(n + m)$
+/// typical) rather than exponential backtracking.
 pub fn glob(pat: &str, s: &str) -> bool {
-    fn go(p: &[u8], s: &[u8]) -> bool {
-        match (p.first(), s.first()) {
-            (None, None) => true,
-            (Some(b'*'), _) => go(&p[1..], s) || (!s.is_empty() && go(p, &s[1..])),
-            (Some(b'?'), Some(_)) => go(&p[1..], &s[1..]),
-            (Some(a), Some(b)) if a == b => go(&p[1..], &s[1..]),
-            _ => false,
+    fn match_slice<T: PartialEq>(p: &[T], s: &[T], star: T, qmark: T) -> bool {
+        let (mut pi, mut si) = (0usize, 0usize);
+        let mut star_pi: Option<usize> = None;
+        let mut star_si = 0usize;
+        while si < s.len() {
+            if pi < p.len() && (p[pi] == qmark || p[pi] == s[si]) {
+                pi += 1;
+                si += 1;
+            } else if pi < p.len() && p[pi] == star {
+                star_pi = Some(pi);
+                pi += 1;
+                star_si = si;
+            } else if let Some(sp) = star_pi {
+                pi = sp + 1;
+                star_si += 1;
+                si = star_si;
+            } else {
+                return false;
+            }
         }
+        while pi < p.len() && p[pi] == star {
+            pi += 1;
+        }
+        pi == p.len()
     }
-    go(pat.as_bytes(), s.as_bytes())
+    if pat.is_ascii() && s.is_ascii() {
+        match_slice(pat.as_bytes(), s.as_bytes(), b'*', b'?')
+    } else {
+        let pc: Vec<char> = pat.chars().collect();
+        let sc: Vec<char> = s.chars().collect();
+        match_slice(&pc, &sc, '*', '?')
+    }
 }
 
 /// `1h`, `30m`, `90s`, `500ms`, `2H`, or plain seconds.
@@ -496,7 +624,40 @@ pub fn parse_duration(s: &str) -> Result<Duration, String> {
         "d" => n * 86400.0,
         _ => return Err(format!("bad time unit in `{s}`")),
     };
-    Ok(Duration::from_secs_f64(secs))
+    Duration::try_from_secs_f64(secs).map_err(|_| format!("bad time `{s}`"))
+}
+
+/// True iff `expr` begins with `@(...)`, optionally preceded by `disable iff (...)`.
+pub(super) fn has_leading_clock(expr: &str) -> bool {
+    let is_id = |s: &str| {
+        s.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let s = expr.trim_start();
+    if s.starts_with('@') {
+        return true;
+    }
+    let Some(r) = s.strip_prefix("disable").filter(|r| !is_id(r)) else {
+        return false;
+    };
+    let Some(r) = r.trim_start().strip_prefix("iff").filter(|r| !is_id(r)) else {
+        return false;
+    };
+    let r = r.trim_start();
+    if !r.starts_with('(') {
+        return false;
+    }
+    let mut depth = 0usize;
+    for (idx, ch) in r.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 1 => return r[idx + 1..].trim_start().starts_with('@'),
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -504,12 +665,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inject_rtl_assert_assumptions_emits_all_multi_bad_and_rejects_justice() {
+        assert!(has_leading_clock("@(posedge clk) a"));
+        assert!(has_leading_clock("disable iff (!rst_n) @(posedge clk) a"));
+        assert!(!has_leading_clock(
+            "disable iff (rst) req |-> @(posedge clk_b) s_eventually gnt"
+        ));
+        assert!(!has_leading_clock("s_eventually gnt"));
+        let btor = "1 sort bitvec 1\n2 input 1 top.x\n3 input 1 top.y\n\
+            4 bad 2 top.a_multi\n5 bad 3 top.a_multi\n6 justice 1 2 top.a_live\n\
+            ; informal-trace-outputs\n7 output 2 top.out_x\n";
+        let out = elaborate::inject_rtl_assert_assumptions(
+            btor,
+            &[("top.a_multi".into(), "m_multi".into())],
+        )
+        .unwrap();
+        assert!(out.contains("7 constraint -2 m_multi\n"), "{out}");
+        assert!(out.contains("8 constraint -3 m_multi\n"), "{out}");
+        assert!(out.contains("9 output 2 top.out_x\n"), "{out}");
+        let err = elaborate::inject_rtl_assert_assumptions(
+            btor,
+            &[("top.a_live".into(), "m_live".into())],
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("liveness") && err.contains("top.a_live"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn globs_and_durations() {
         assert!(glob("a_*", "a_le9"));
         assert!(!glob("a_?", "a_le9"));
+        assert!(glob("", ""));
+        assert!(!glob("", "a"));
+        assert!(glob("*", ""));
+        assert!(glob("***", ""));
+        assert!(!glob("?", ""));
+        assert!(glob("a?c*e", "abcde"));
+        assert!(glob("a?c*e", "axce"));
+        assert!(!glob("a?c*e", "acde"));
+        // Adversarial backtracking pattern must terminate immediately.
+        assert!(!glob("*a*a*a*a*a*a*a*a*a*a*b", &"a".repeat(64)));
+
         assert_eq!(parse_duration("1h").unwrap().as_secs(), 3600);
         assert_eq!(parse_duration("30M").unwrap().as_secs(), 1800);
         assert_eq!(parse_duration("45").unwrap().as_secs(), 45);
+        assert_eq!(parse_duration("500ms").unwrap().as_millis(), 500);
         assert!(parse_duration("3x").is_err());
+        assert!(parse_duration("1e300").is_err());
+        assert!(parse_duration("100000000000000000000s").is_err());
+        assert!(parse_duration("inf").is_err());
+        assert!(parse_duration("NaN").is_err());
+        assert!(parse_duration("-5s").is_err());
     }
 }

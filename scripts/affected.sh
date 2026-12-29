@@ -27,6 +27,14 @@ add() { case " ${crates[*]-} " in *" $1 "*) ;; *) crates+=("$1") ;; esac; }
 while read -r f; do
     case "$f" in
         crates/*/*) add "$(cut -d/ -f2 <<<"$f")" ;;
+        engines/*/*/*)
+            manifest="$(cut -d/ -f1-3 <<<"$f")/Cargo.toml"
+            if [ -f "$manifest" ]; then
+                pkg=$(sed -n 's/^name *= *"\([^"]*\)"/\1/p' "$manifest" | head -n 1)
+                [ -n "$pkg" ] && add "$pkg"
+            fi
+            ;;
+        engines/*.md) ;;
         tests/sv/*) add informal-fpv ;;
         docs/*|examples/*|*.md|zensical.toml|llms.txt|ui/src/*|ui/tests/*|ui/*.json|ui/*.ts|ui/.nvmrc|bench/*|LICENSE*|NOTICE*|.gitignore) ;;
         scripts/affected.sh) ;;

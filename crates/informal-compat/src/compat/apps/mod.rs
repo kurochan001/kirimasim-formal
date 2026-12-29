@@ -1,3 +1,16 @@
+//! Formal Apps and complexity/abstraction Tcl command dispatchers.
+//!
+//! Re-exports the turnkey formal verification app handlers from [`cov_conn`],
+//! [`xprop_spv`], and [`sec_csr_proto`], and implements session-level debug
+//! and complexity commands (`get_fv_complexity`, `blackbox_assistant`,
+//! `check_fv_setup`, `get_reset_info`, `abstract`, `report_abstractions`, and
+//! `set_abstractions`).
+//!
+//! # Invariants
+//!
+//! - All app commands honour `Session::dry_run` (`informal shell --check`) by
+//!   validating options without executing solver runs or writing files.
+
 mod cov_conn;
 mod sec_csr_proto;
 mod xprop_spv;
@@ -113,13 +126,24 @@ pub(in crate::compat) fn get_reset_info(s: &mut Session, a: &[String]) -> Result
     Ok(text.into())
 }
 
+fn parse_u64_arg(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        s.parse::<u64>().ok()
+    }
+}
+
 pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<Value, String> {
     let a = Args::parse(
         a,
         &[
             ("-counter", 1),
             ("-threshold", 1),
-            ("-init_value", 0),
+            ("-memory", 1),
+            ("-slots", 1),
+            ("-init_value", 1),
             ("-clear", 0),
             ("-list", 0),
         ],
@@ -127,27 +151,59 @@ pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<V
     )?;
     if a.flag("-clear") {
         s.counter_abstractions.clear();
+        s.memory_abstractions.clear();
         return Ok(().into());
     }
     if a.flag("-list") {
-        let list: Vec<String> = s
+        let mut list: Vec<String> = s
             .counter_abstractions
             .iter()
             .map(|c| c.signal.clone())
             .collect();
+        list.extend(s.memory_abstractions.iter().map(|m| m.signal.clone()));
         return Ok(Value::List(list));
+    }
+    if let Some(sig) = a.val("-memory") {
+        let slots = match a.val("-slots") {
+            Some(v) => v.trim().parse::<usize>().ok().ok_or_else(|| {
+                format!("abstract -slots: non-negative integer expected, not `{v}`")
+            })?,
+            None => 1,
+        };
+        let clean = sig.trim().to_string();
+        if let Some(existing) = s.memory_abstractions.iter_mut().find(|m| m.signal == clean) {
+            existing.tracked_slots = slots;
+        } else {
+            s.memory_abstractions
+                .push(crate::complexity::MemoryAbstraction {
+                    signal: clean.clone(),
+                    tracked_slots: slots,
+                });
+        }
+        return Ok(clean.into());
     }
     let sig = a
         .val("-counter")
         .or_else(|| a.pos.first().map(String::as_str))
-        .ok_or("abstract: expected -counter <signal> [-threshold K], -list, or -clear")?;
-    let threshold =
-        match a.val("-threshold") {
-            Some(v) => Some(v.parse::<u64>().ok().filter(|&k| k >= 1).ok_or_else(|| {
-                format!("abstract -threshold: positive integer expected, not `{v}`")
-            })?),
-            None => None,
-        };
+        .ok_or("abstract: expected -counter <signal> [-threshold K] [-init_value V], -memory <array> [-slots K], -list, or -clear")?;
+    let init_value = match a.val("-init_value") {
+        Some(v) => Some(parse_u64_arg(v).ok_or_else(|| {
+            format!("abstract -init_value: non-negative integer expected, not `{v}`")
+        })?),
+        None => None,
+    };
+    let allow_zero_threshold = init_value.is_some_and(|v| v > 0);
+    let threshold = match a.val("-threshold") {
+        Some(v) => Some(
+            v.parse::<u64>()
+                .ok()
+                .filter(|&k| k >= 1 || allow_zero_threshold)
+                .ok_or_else(|| {
+                    format!("abstract -threshold: positive integer expected, not `{v}`")
+                })?,
+        ),
+        None => None,
+    };
     let clean = sig.trim().to_string();
     if let Some(existing) = s
         .counter_abstractions
@@ -155,11 +211,13 @@ pub(in crate::compat) fn abstract_cmd(s: &mut Session, a: &[String]) -> Result<V
         .find(|c| c.signal == clean)
     {
         existing.threshold = threshold;
+        existing.init_value = init_value;
     } else {
         s.counter_abstractions
             .push(crate::complexity::CounterAbstraction {
                 signal: clean.clone(),
                 threshold,
+                init_value,
             });
     }
     Ok(clean.into())
@@ -171,11 +229,23 @@ pub(in crate::compat) fn report_abstractions(
 ) -> Result<Value, String> {
     let a = Args::parse(a, &[("-json", 0)], &[])?;
     if a.flag("-json") {
-        let js =
-            serde_json::to_string_pretty(&s.counter_abstractions).map_err(|e| e.to_string())?;
+        let js = serde_json::to_string_pretty(&serde_json::json!({
+            "counters": &s.counter_abstractions,
+            "memories": &s.memory_abstractions,
+        }))
+        .map_err(|e| e.to_string())?;
         return Ok(js.into());
     }
-    let text = crate::complexity::format_abstractions(&s.counter_abstractions);
+    let mut parts = Vec::new();
+    let ct = crate::complexity::format_abstractions(&s.counter_abstractions);
+    if !ct.is_empty() {
+        parts.push(ct);
+    }
+    let mt = crate::complexity::format_memory_abstractions(&s.memory_abstractions);
+    if !mt.is_empty() {
+        parts.push(mt);
+    }
+    let text = parts.join(", ");
     if !s.dry_run && !text.is_empty() {
         println!("{text}");
     }
@@ -186,6 +256,7 @@ pub(in crate::compat) fn set_abstractions(s: &mut Session, a: &[String]) -> Resu
     let a = Args::parse(a, &[("-clear", 0), ("-off", 0)], &[])?;
     if a.flag("-clear") || a.flag("-off") || a.pos.first().map(String::as_str) == Some("off") {
         s.counter_abstractions.clear();
+        s.memory_abstractions.clear();
         return Ok(().into());
     }
     Ok(crate::complexity::format_abstractions(&s.counter_abstractions).into())

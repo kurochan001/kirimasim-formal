@@ -1,5 +1,13 @@
+//! Standalone 2-safety Btor2 miter construction over an [`informal_ir::Model`].
+//!
+//! Clones the base transition system into two copies (`m0` and `m1`), ties
+//! shared inputs and step-0 uninitialized states according to [`MiterSpec`],
+//! emits the post-reset inequality `bad` obligation, and appends trace outputs.
+
 use super::cond_corrupt::{validate_cond_divergences, MiterEmitter};
-use super::{is_internal_helper, is_valued_op, sanitize_btor_sym, CondDivergence, MiterSpec};
+use super::{
+    is_internal_helper, is_valued_op, sanitize_btor_sym, CondDivergence, GuardMode, MiterSpec,
+};
 use informal_ir::{Entry, Model, Op, Sort};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -122,9 +130,10 @@ pub fn build_miter_btor2(m: &Model, spec: &MiterSpec) -> Result<String, String> 
                     used_syms.insert(s1_name);
                     raw_map1.insert(l.id, id1);
 
-                    let is_bv = matches!(m.sort(orig_srt), Some(Sort::BitVec(_)));
+                    let is_tieable =
+                        matches!(m.sort(orig_srt), Some(Sort::BitVec(_) | Sort::Array { .. }));
                     let has_init = initialized_states.contains(&l.id);
-                    if is_bv
+                    if is_tieable
                         && !has_init
                         && (!spec.uninit_states_diverge || spec.tied_uninit_states.contains(&l.id))
                     {
@@ -286,7 +295,7 @@ pub fn build_miter_btor2(m: &Model, spec: &MiterSpec) -> Result<String, String> 
         }
     }
 
-    let mut gate_ref: Option<i64> = None;
+    let mut post_reset_gate: Option<i64> = None;
     if spec.skip_steps > 0 {
         let z1 = alloc();
         let _ = writeln!(out, "{z1} zero {sort1}");
@@ -301,27 +310,7 @@ pub fn build_miter_btor2(m: &Model, spec: &MiterSpec) -> Result<String, String> 
             pending_next.push((sort1, st, cur));
             cur = st as i64;
         }
-        gate_ref = Some(cur);
-    }
-
-    if let Some(g_orig) = spec.guard_ref {
-        let g0 = tr(g_orig, &pa_map0)?;
-        let g1 = tr(g_orig, &pa_map1)?;
-        let g_both = if g0 == g1 {
-            g0
-        } else {
-            let a = alloc();
-            let _ = writeln!(out, "{a} and {sort1} {g0} {g1}");
-            a as i64
-        };
-        gate_ref = Some(match gate_ref {
-            None => g_both,
-            Some(prev) => {
-                let a = alloc();
-                let _ = writeln!(out, "{a} and {sort1} {prev} {g_both}");
-                a as i64
-            }
-        });
+        post_reset_gate = Some(cur);
     }
 
     let (obs_orig, _obs_w, ref target_sym) = spec.target;
@@ -336,11 +325,51 @@ pub fn build_miter_btor2(m: &Model, spec: &MiterSpec) -> Result<String, String> 
         let _ = writeln!(out, "{neq} neq {sort1} {obs0} {obs1}");
         neq as i64
     };
-    let bad_cond = match gate_ref {
-        None => diff,
-        Some(g) => {
+    let guarded_diff = if let Some(g_orig) = spec.guard_ref {
+        let gid = g_orig.unsigned_abs() as u32;
+        let g_sort = m.line(gid).and_then(|l| l.sort).and_then(|sid| m.sort(sid));
+        if !matches!(g_sort, Some(Sort::BitVec(1))) {
+            return Err(format!(
+                "miter: guard node {g_orig} must have 1-bit bitvec sort, got {g_sort:?}"
+            ));
+        }
+        let g0 = tr(g_orig, &pa_map0)?;
+        let g1 = tr(g_orig, &pa_map1)?;
+        match spec.guard_mode {
+            GuardMode::BothTrue => {
+                let g_both = if g0 == g1 {
+                    g0
+                } else {
+                    let a = alloc();
+                    let _ = writeln!(out, "{a} and {sort1} {g0} {g1}");
+                    a as i64
+                };
+                let a = alloc();
+                let _ = writeln!(out, "{a} and {sort1} {g_both} {diff}");
+                a as i64
+            }
+            GuardMode::CleanAndValid => {
+                let g0_and_diff = alloc();
+                let _ = writeln!(out, "{g0_and_diff} and {sort1} {g0} {diff}");
+                if g0 == g1 {
+                    g0_and_diff as i64
+                } else {
+                    let g_neq = alloc();
+                    let _ = writeln!(out, "{g_neq} neq {sort1} {g0} {g1}");
+                    let or_id = alloc();
+                    let _ = writeln!(out, "{or_id} or {sort1} {g_neq} {g0_and_diff}");
+                    or_id as i64
+                }
+            }
+        }
+    } else {
+        diff
+    };
+    let bad_cond = match post_reset_gate {
+        None => guarded_diff,
+        Some(pr) => {
             let a = alloc();
-            let _ = writeln!(out, "{a} and {sort1} {g} {diff}");
+            let _ = writeln!(out, "{a} and {sort1} {pr} {guarded_diff}");
             a as i64
         }
     };

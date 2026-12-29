@@ -9,8 +9,9 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { backend, type AiStatus, type DesignInfo as DesignInfoData, type EffortLevel, EngineLine, Flavor, type FormalLintFindingView, type FormalQuickFixView, type GuiRequest, type GuiState, type OrchestrationMode, ProveProgress, Reply, type SchematicGraphView, SessionView, type WhyCexReport } from "./backend";
 import { mcpTraceToVcdText, type McpTracePayload } from "./mcpTrace";
 import { llmLabel, llmTip, prefill, tclWord, type InputMode, type LlmProviderEntry, type LlmStatus } from "./ask";
+import { escapeXml } from "./utils";
 import {
-  anyTraceOf, bound, clock, designScopes, isVacuousProof, memText, OPTIONAL_COLS, phaseLabel, SURFER_MISSING, isProveCmd, parsePorts, STATUS_LABEL, sourceFile, sourceLine, taskOf, time, traceOf, vacuityTooltip, witnessTraceOf, withProgress,
+  anyTraceOf, clock, designScopes, OPTIONAL_COLS, phaseLabel, SURFER_MISSING, isProveCmd, parsePorts, STATUS_LABEL, sourceFile, sourceLine, traceOf, witnessTraceOf, withProgress,
   type BottomTab, type Center, type ColKey, type LeftTab, type LogEvent, type LogLine, type StatusFilter, type ViewStatus,
 } from "./model";
 import { useWorkbenchStore, type LayoutPreset, type WalkthroughStep } from "./store/workbenchStore";
@@ -42,7 +43,7 @@ import { ToolBtn } from "./components/ToolBtn";
 import { Tabs } from "./components/Tabs";
 import { TaskTree } from "./components/TaskTree";
 import { DesignTree } from "./components/DesignTree";
-import { Glyph, Status } from "./components/Glyph";
+import { Glyph } from "./components/Glyph";
 import { PropTable } from "./components/PropTable";
 import { Console } from "./components/Console";
 import { Messages } from "./components/Messages";
@@ -54,6 +55,7 @@ import { Profiler } from "./components/Profiler";
 import { DesignInfo } from "./components/DesignInfo";
 import { KIND_LABEL, Proposals } from "./components/Proposals";
 import { FormalApps, type AppMode } from "./components/FormalApps";
+import { ProofDossier } from "./components/ProofDossier";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { ContextBar } from "./components/ContextBar";
 import { ShortcutSheet } from "./components/ShortcutSheet";
@@ -105,7 +107,29 @@ export default function App() {
   const provingRef = useRef(false);
   const [progress, setProgress] = useState<ProveProgress | null>(null);
   const [stopping, setStopping] = useState(false);
-  const [log, setLog] = useState<LogLine[]>([]);
+  const [log, setLogRaw] = useState<LogLine[]>([]);
+  const setLog = useCallback((updater: React.SetStateAction<LogLine[]>) => {
+    setLogRaw((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      return next.length > LOG_CAP ? next.slice(next.length - LOG_CAP) : next;
+    });
+  }, []);
+  const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const scheduleTimer = useCallback((fn: () => void, ms: number) => {
+    const h = setTimeout(() => {
+      timersRef.current.delete(h);
+      fn();
+    }, ms);
+    timersRef.current.add(h);
+    return h;
+  }, []);
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const h of timers) clearTimeout(h);
+      timers.clear();
+    };
+  }, []);
   const [events, setEvents] = useState<LogEvent[]>([]);
   // Raw engine output for the Log tab, newest last, capped at LOG_CAP lines.
   const [engineLog, setEngineLog] = useState<{ lines: EngineLine[]; dropped: number }>({ lines: [], dropped: 0 });
@@ -138,6 +162,8 @@ export default function App() {
   const setStoreProgress = useWorkbenchStore((st) => st.setProveProgress);
   const layoutPreset = useWorkbenchStore((st) => st.layoutPreset);
   const setLayoutPreset = useWorkbenchStore((st) => st.setLayoutPreset);
+  const focusMode = useWorkbenchStore((st) => st.focusMode);
+  const setFocusMode = useWorkbenchStore((st) => st.setFocusMode);
   const commandPaletteOpen = useWorkbenchStore((st) => st.commandPaletteOpen);
   const setCommandPaletteOpen = useWorkbenchStore((st) => st.setCommandPaletteOpen);
   const schematicProp = useWorkbenchStore((st) => st.schematicProp);
@@ -581,8 +607,8 @@ export default function App() {
     },
     [selected, statusFilter, taskFilter, filter, allProps, tasks],
   );
-  // Braces keep Tcl from reading `gen[0].p` as a command substitution.
-  const proveOne = (n: string) => (flavor === "jg" ? `prove -property ${tclWord(n)}` : `check_fv -property {${n}}`);
+  // Quoting keeps Tcl from reading `gen[0].p` or braces as command substitution.
+  const proveOne = (n: string) => (flavor === "jg" ? `prove -property ${tclWord(n)}` : `check_fv -property ${tclWord(n)}`);
   // The source view follows the selected property's own file (its script
   // line, or RTL for SVA in the design); the top file otherwise.
   // In CEX Debug, Tcl-defined properties auto-pivot to the primary RTL `.sv`
@@ -678,7 +704,6 @@ export default function App() {
   );
 
   const currentTrace = traceOf(current);
-  const currentWitness = witnessTraceOf(current);
   const hasTrace = !!currentTrace;
   const traceProp = traceName ? allProps.find((p) => p.name === traceName) ?? null : null;
   const tracePath = anyTraceOf(traceProp);
@@ -700,6 +725,7 @@ export default function App() {
   }, [selected, traceName, currentTrace]);
   // Load waveform using streamed FST windows for deep traces (> 512 cycles) or
   // binary IFTR stream (FST-backed on disk) without double-loading VCD text.
+  const traceDepth = traceProp?.status.depth;
   useEffect(() => {
     if (!tracePath) return;
     let live = true;
@@ -717,7 +743,7 @@ export default function App() {
         if (meta && meta.frames > STREAM_THRESHOLD_FRAMES) {
           const store = new WindowedTraceStore(meta);
           traceStoreRef.current = { path: tracePath, store };
-          const anchor = Math.max(0, Math.min(meta.frames - 1, traceProp?.status.depth ?? meta.frames - 1));
+          const anchor = Math.max(0, Math.min(meta.frames - 1, traceDepth ?? meta.frames - 1));
           const initial = store.nextMissingChunk(Math.max(0, anchor - 128), Math.min(meta.frames - 1, anchor + 64));
           if (initial) {
             const winBytes = await backend.readTraceWindow(tracePath, initial.first, initial.last);
@@ -759,7 +785,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [tracePath, traceName]);
+  }, [tracePath, traceName, traceDepth]);
 
   const requestTraceWindow = useCallback((first: number, last: number) => {
     const cur = traceStoreRef.current;
@@ -958,7 +984,10 @@ export default function App() {
         setSchematicGraph(sc as unknown as SchematicGraphView);
         setCenter("schematic");
       } else {
-        void backend.snapshot().then((r) => r.session && setSession(r.session));
+        void backend
+          .snapshot()
+          .then((r) => r.session && setSession(r.session))
+          .catch(() => {});
       }
     });
   }, [setCenter, setSchematicTarget]);
@@ -1163,21 +1192,32 @@ export default function App() {
   // An action is answered with the window's state once the views have
   // settled on it, or with the reason it could not be done. Each one is
   // noted in Messages, so the person sees what moved their window.
-  const guiDone = useCallback((id: number, what: string, error?: string) => {
-    setEvents((e) => [...e, { at: new Date(), cmd: `AI window: ${what}`, ok: !error, ms: 0, summary: error ?? "" }]);
-    if (error) backend.aiGuiDone(id, null, error).catch(() => {});
-    else setTimeout(() => backend.aiGuiDone(id, guiNow.current).catch(() => {}), 60);
-  }, []);
+  const guiDone = useCallback(
+    (id: number, what: string, error?: string) => {
+      setEvents((e) => [...e, { at: new Date(), cmd: `AI window: ${what}`, ok: !error, ms: 0, summary: error ?? "" }]);
+      if (error) backend.aiGuiDone(id, null, error).catch(() => {});
+      else scheduleTimer(() => backend.aiGuiDone(id, guiNow.current).catch(() => {}), 60);
+    },
+    [scheduleTimer],
+  );
   // Waiting for a trace to load (open_trace / present_cex), and signals still to add.
   const guiTrace = useRef<{ id: number; path: string; what: string; capture?: boolean } | null>(null);
   const guiAdd = useRef<{ id: number; left: string[]; missing: string[]; what: string } | null>(null);
+  const queueGuiTrace = useCallback(
+    (next: { id: number; path: string; what: string; capture?: boolean }) => {
+      const prev = guiTrace.current;
+      if (prev) guiDone(prev.id, prev.what, "superseded by a newer trace request");
+      guiTrace.current = next;
+    },
+    [guiDone],
+  );
   const traceLoaded = Boolean(trace && (trace.text !== null || trace.binary !== null || trace.streamedVcd));
   useEffect(() => {
     const w = guiTrace.current;
     if (!w || trace?.path !== w.path || (!traceLoaded && !trace.error)) return;
     guiTrace.current = null;
     if (w.capture && !trace.error) {
-      setTimeout(() => {
+      scheduleTimer(() => {
         const svg = traceSvgCaptureRef.current?.() ?? null;
         if (svg) setLastCapture({ target: "trace", format: "svg", svg, captured_at: new Date().toISOString() });
         guiDone(w.id, w.what);
@@ -1185,7 +1225,7 @@ export default function App() {
       return;
     }
     guiDone(w.id, w.what, trace.error ?? undefined);
-  }, [trace, traceLoaded, guiDone, setLastCapture]);
+  }, [trace, traceLoaded, guiDone, scheduleTimer, setLastCapture]);
   const guiAct = useRef<(r: GuiRequest) => void>(() => {});
   guiAct.current = ({ id, action: a }) => {
     markAgentDriven();
@@ -1204,7 +1244,7 @@ export default function App() {
       openTrace(a.name);
       if (a.frame != null) setCursorReq((r) => ({ cycle: a.frame as number, n: (r?.n ?? 0) + 1 }));
       if (trace?.path === path && traceLoaded) return guiDone(id, what);
-      guiTrace.current = { id, path, what };
+      queueGuiTrace({ id, path, what });
       return;
     }
     if (a.action === "add_signals") {
@@ -1373,7 +1413,7 @@ export default function App() {
       }
       if (trace?.path === path && traceLoaded) {
         if (a.capture) {
-          setTimeout(() => {
+          scheduleTimer(() => {
             const svg = traceSvgCaptureRef.current?.() ?? null;
             if (svg) setLastCapture({ target: "trace", format: "svg", svg, captured_at: new Date().toISOString() });
             guiDone(id, what);
@@ -1382,7 +1422,7 @@ export default function App() {
         }
         return guiDone(id, what);
       }
-      guiTrace.current = { id, path, what, capture: Boolean(a.capture) };
+      queueGuiTrace({ id, path, what, capture: Boolean(a.capture) });
       return;
     }
     if (a.action === "capture_view") {
@@ -1403,7 +1443,7 @@ export default function App() {
       const fallbackSvg =
         traceSvgCaptureRef.current?.() ??
         schemSvgCaptureRef.current?.() ??
-        `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="80"><rect width="480" height="80" fill="${pal.surface}"/><text x="16" y="44" fill="${pal.text}" font-family="monospace" font-size="13">InFormal window: ${allProps.length} properties (${selected ?? "none selected"})</text></svg>`;
+        `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="80"><rect width="480" height="80" fill="${pal.surface}"/><text x="16" y="44" fill="${pal.text}" font-family="monospace" font-size="13">InFormal window: ${allProps.length} properties (${escapeXml(selected ?? "none selected")})</text></svg>`;
       setLastCapture({ target: "window", format: "svg", svg: fallbackSvg, captured_at: new Date().toISOString() });
       return guiDone(id, "capture window SVG");
     }
@@ -1573,11 +1613,16 @@ export default function App() {
     setSelected(n);
     setBottomTab("details");
   };
-  const copy = (text: string, what: string) =>
+  const copy = (text: string, what: string) => {
+    if (!navigator.clipboard?.writeText) {
+      setLog((l) => [...l, { kind: "err", text: "copy failed: clipboard unavailable" }]);
+      return;
+    }
     navigator.clipboard
       .writeText(text)
       .then(() => setEvents((e) => [...e, { at: new Date(), cmd: "copy", ok: true, ms: 0, summary: `Copied ${what}` }]))
       .catch((err) => setLog((l) => [...l, { kind: "err", text: `copy failed: ${err}` }]));
+  };
   const toggleCmd = (p: { name: string; kind: "assert" | "assume" | "cover"; enabled: boolean }) =>
     propertyToggleCmd(p, flavor);
 
@@ -1642,6 +1687,10 @@ export default function App() {
     if (e.key === "F5" && !mod) proveAll();
     else if (e.key === "F6" && !mod) proveSelected();
     else if (e.key === "F3" && !mod) toggleSource();
+    else if (!mod && e.altKey && !e.shiftKey && ["1", "2", "3", "4"].includes(e.key) && !inEditable) {
+      const modes = ["triage", "apps", "engines", "certs"] as const;
+      setFocusMode(modes[Number(e.key) - 1]);
+    }
     else if (!mod && e.altKey && !e.shiftKey && e.key === "ArrowLeft" && !inEditable) goBack();
     else if (!mod && !e.altKey && e.key === "?" && !inEditable && !commandPaletteOpen) {
       setShortcutOpen((o) => !o);
@@ -1728,15 +1777,22 @@ export default function App() {
     : [];
 
   // Splitters: drag, arrow keys (16px steps), double-click to reset.
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => dragCleanupRef.current?.(), []);
   const drag = (e: React.PointerEvent, onMove: (ev: PointerEvent) => void) => {
     e.preventDefault();
+    dragCleanupRef.current?.();
     const move = (ev: PointerEvent) => onMove(ev);
-    const up = () => {
+    const end = () => {
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (dragCleanupRef.current === end) dragCleanupRef.current = null;
     };
+    dragCleanupRef.current = end;
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   };
   const startResize = (e: React.PointerEvent) => {
     const y0 = e.clientY;
@@ -1787,10 +1843,17 @@ export default function App() {
         { label: `Source (${fileName ?? "none"})`, checked: center === "source" && layoutPreset === "triage", keys: "F3", onClick: () => { setLayoutPreset("triage"); setCenter("source"); }, disabled: !topFile },
         { label: "COI & causal schematic", checked: center === "schematic" && layoutPreset === "triage", onClick: () => { setLayoutPreset("triage"); openSchematic(); }, disabled: !allProps.length },
         { sep: true },
+        { label: "Focus Mode: FPV Triage", keys: "Alt+1", checked: focusMode === "triage", onClick: () => setFocusMode("triage") },
+        { label: "Focus Mode: Formal Apps Hub", keys: "Alt+2", checked: focusMode === "apps", onClick: () => setFocusMode("apps") },
+        { label: "Focus Mode: Engine Pulse", keys: "Alt+3", checked: focusMode === "engines", onClick: () => setFocusMode("engines") },
+        { label: "Focus Mode: Proofs & Certs", keys: "Alt+4", checked: focusMode === "certs", onClick: () => setFocusMode("certs") },
+        { sep: true },
         { label: "Layout: Triage (Default)", checked: layoutPreset === "triage", onClick: () => setLayoutPreset("triage") },
         { label: "Layout: CEX Debug (Source + Trace + Schematic)", checked: layoutPreset === "cex-debug", onClick: () => setLayoutPreset("cex-debug") },
         { label: "Layout: Split Workspace", checked: layoutPreset === "split", onClick: () => setLayoutPreset("split") },
         { label: "Layout: Signoff & Apps", checked: layoutPreset === "signoff", onClick: () => setLayoutPreset("signoff") },
+        { label: "Layout: Engine Pulse & Profiler", checked: layoutPreset === "engines", onClick: () => setLayoutPreset("engines") },
+        { label: "Layout: Proofs, Certs & Waivers", checked: layoutPreset === "certs", onClick: () => setLayoutPreset("certs") },
         { sep: true },
         { label: "Console", keys: "Ctrl+1", checked: bottomTab === "console", onClick: () => setBottomTab("console") },
         { label: "Details", keys: "Ctrl+2", checked: bottomTab === "details", onClick: () => setBottomTab("details") },
@@ -1906,6 +1969,10 @@ export default function App() {
       { id: "view-table", group: "View", label: "Show Property Table", run: () => { setLayoutPreset("triage"); setCenter("table"); } },
       { id: "view-source", group: "View", label: "Show RTL Source (CodeMirror 6)", shortcut: "F3", disabled: !topFile, run: () => { setLayoutPreset("triage"); setCenter("source"); } },
       { id: "view-schem", group: "View", label: "Show COI & Causal Schematic", disabled: !allProps.length, run: () => { setLayoutPreset("triage"); openSchematic(); } },
+      { id: "focus-triage", group: "Focus Mode", label: "Focus Mode: FPV Triage", shortcut: "Alt+1", detail: "Task tree · Property table · Trace · Proof Dossier", run: () => setFocusMode("triage") },
+      { id: "focus-apps", group: "Focus Mode", label: "Focus Mode: Formal Apps Hub", shortcut: "Alt+2", detail: "SEC · X-Prop · LP · SPV · CSR · Protocol · COV", run: () => setFocusMode("apps") },
+      { id: "focus-engines", group: "Focus Mode", label: "Focus Mode: Engine Pulse & Convergence", shortcut: "Alt+3", detail: "Live solver log & proof profiler", run: () => setFocusMode("engines") },
+      { id: "focus-certs", group: "Focus Mode", label: "Focus Mode: Proofs, Certs & Waivers", shortcut: "Alt+4", detail: "Proof Dossier · Certifaiger · Proposals", run: () => setFocusMode("certs") },
       { id: "preset-triage", group: "Layout", label: "Workspace Preset: Triage (Single-pane)", run: () => setLayoutPreset("triage") },
       { id: "preset-cex", group: "Layout", label: "Workspace Preset: CEX Debug (Source + Trace + Schematic)", run: () => setLayoutPreset("cex-debug") },
       { id: "preset-split", group: "Layout", label: "Workspace Preset: Side-by-Side Split", run: () => setLayoutPreset("split") },
@@ -2405,6 +2472,73 @@ export default function App() {
       )}
 
       <div className={`workbench ${narrow ? "narrow" : leftOpen ? "" : "left-closed"}`}>
+        {/* ---- Focus Mode activity rail ---- */}
+        <nav className="focus-rail" data-testid="focus-rail" aria-label="Focus modes">
+          <button
+            type="button"
+            className={`focus-rail-btn ${focusMode === "triage" ? "active" : ""}`}
+            data-testid="focus-mode-triage"
+            aria-label="Focus Mode: FPV Triage"
+            aria-pressed={focusMode === "triage"}
+            title="FPV Triage — Properties, CEX & Proof Dossier (Alt+1)"
+            onClick={() => setFocusMode("triage")}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+              <path d="M2 6h12M6 6v7.5" />
+            </svg>
+            <span className="focus-rail-tag">FPV</span>
+          </button>
+          <button
+            type="button"
+            className={`focus-rail-btn ${focusMode === "apps" ? "active" : ""}`}
+            data-testid="focus-mode-apps"
+            aria-label="Focus Mode: Formal Apps Hub"
+            aria-pressed={focusMode === "apps"}
+            title="Formal Apps Hub — SEC, X-Prop, LP, SPV, CSR, Protocol, COV (Alt+2)"
+            onClick={() => setFocusMode("apps")}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <rect x="2" y="2" width="5" height="5" rx="1" />
+              <rect x="9" y="2" width="5" height="5" rx="1" />
+              <rect x="2" y="9" width="5" height="5" rx="1" />
+              <rect x="9" y="9" width="5" height="5" rx="1" />
+            </svg>
+            <span className="focus-rail-tag">APPS</span>
+          </button>
+          <button
+            type="button"
+            className={`focus-rail-btn ${focusMode === "engines" ? "active" : ""}`}
+            data-testid="focus-mode-engines"
+            aria-label="Focus Mode: Engine Pulse"
+            aria-pressed={focusMode === "engines"}
+            title="Engine Pulse — Live Solver Log & Proof Profiler (Alt+3)"
+            onClick={() => setFocusMode("engines")}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M1.5 8.5h3l1.8-4.5 2.4 8 1.8-3.5h4" />
+            </svg>
+            <span className="focus-rail-tag">ENG</span>
+            {running && <span className="focus-rail-dot run" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className={`focus-rail-btn ${focusMode === "certs" ? "active" : ""}`}
+            data-testid="focus-mode-certs"
+            aria-label="Focus Mode: Proofs & Certs"
+            aria-pressed={focusMode === "certs"}
+            title="Proofs, Certifaiger Certificates & Waivers (Alt+4)"
+            onClick={() => setFocusMode("certs")}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 1.8 13 4v4c0 3.1-2.1 5.4-5 6.3-2.9-.9-5-3.2-5-6.3V4l5-2.2Z" />
+              <path d="m5.8 8.2 1.6 1.6 3-3.2" />
+            </svg>
+            <span className="focus-rail-tag">CERT</span>
+            {waiting > 0 && <span className="focus-rail-dot warn" aria-hidden="true" />}
+          </button>
+        </nav>
+
         {narrow && drawerOpen && (
           <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
         )}
@@ -2557,6 +2691,41 @@ export default function App() {
                       setCenter("table");
                     }}
                   />
+                ),
+                dossier: (
+                  <div className="dossier-dock-wrap">
+                    <ProofDossier
+                      prop={current}
+                      fileName={fileName}
+                      srcPath={srcPath}
+                      focusLine={focusLine}
+                      idle={idle}
+                      onProveSelected={proveSelected}
+                      onOpenTrace={openTrace}
+                      onOpenSchematic={openSchematic}
+                      onOpenSource={() => {
+                        setLayoutPreset("triage");
+                        setCenter("source");
+                      }}
+                      onExplainCex={(name) => void launchCexWalkthrough(name)}
+                    />
+                  </div>
+                ),
+                engineLog: (
+                  <EngineLog
+                    hidden={false}
+                    lines={engineLog.lines}
+                    dropped={engineLog.dropped}
+                    autoscroll={autoscroll}
+                    onAutoscroll={setAutoscroll}
+                    onClear={() => setEngineLog({ lines: [], dropped: 0 })}
+                  />
+                ),
+                profiler: <Profiler prop={current} props={allProps} />,
+                proposals: ai ? (
+                  <Proposals ai={ai} busy={deciding || !idle} onDecide={decide} />
+                ) : (
+                  <p className="empty">No AI proposals or waivers recorded in this session.</p>
                 ),
               }}
             />
@@ -2896,166 +3065,19 @@ export default function App() {
             (current ? (
               <div className="details">
                 <div className="details-left">
-                  <div className="details-title">
-                    <span className="mono strong">{current.name}</span>
-                    <Status p={current} />
-                  </div>
-                  <pre className="expr">{current.expr}</pre>
-                  <dl className="kv">
-                    <dt>Type</dt>
-                    <dd>{current.kind}</dd>
-                    <dt>Engine</dt>
-                    <dd className="mono">{current.status.engine ?? "—"}</dd>
-                    <dt>Bound</dt>
-                    <dd className="mono">{bound(current) || "—"}</dd>
-                    <dt>Time</dt>
-                    <dd className="mono">{time(current) || "—"}</dd>
-                    <dt>Task</dt>
-                    <dd className="mono">{taskOf(current)}</dd>
-                    {current.stats && current.status.status !== "running" && (
-                      <>
-                        <dt title="Process CPU time while the property ran, engine processes included; can exceed the wall time">CPU</dt>
-                        <dd className="mono">{current.stats.cpu_ms != null ? `${(current.stats.cpu_ms / 1000).toFixed(2)}s` : "not measured"}</dd>
-                        <dt title="trace: cycles to the failure or cover; k: k-induction; frames: IC3 frames; bound: BMC bound reached">Depth</dt>
-                        <dd className="mono">{current.stats.depth != null ? `${current.stats.depth} (${current.stats.depth_kind})` : "not measured"}{current.stats.max_bound != null ? ` · deepest bound ${current.stats.max_bound}` : ""}</dd>
-                        <dt title="What the winning engine gave">Evidence</dt>
-                        <dd className="mono">
-                          {current.stats.evidence ?? "none given"}
-                          {current.stats.invariant_clauses != null ? ` · ${current.stats.invariant_clauses} clause${current.stats.invariant_clauses === 1 ? "" : "s"}` : ""}
-                        </dd>
-                        <dt title="Only when the high-water mark rose during this property's run">Peak mem</dt>
-                        <dd className="mono">{current.stats.peak_rss_kb != null ? memText(current.stats.peak_rss_kb) : "not measured"}</dd>
-                        {current.stats.certificate && (
-                          <>
-                            <dt>Certificate</dt>
-                            <dd className="mono" title={current.stats.certificate}>{current.stats.certificate}</dd>
-                          </>
-                        )}
-                      </>
-                    )}
-                    {current.kind === "assert" && current.status.status === "proven" && (
-                      <>
-                        <dt>Vacuity</dt>
-                        <dd
-                          className={isVacuousProof(current) ? "vacuity-warn" : current.vacuity === "non-vacuous" ? "vacuity-ok" : undefined}
-                          title={isVacuousProof(current) ? vacuityTooltip(current) : undefined}
-                        >
-                          {isVacuousProof(current)
-                            ? `⚠ ${(current.vacuity ?? "").replace(/-/g, " ")}`
-                            : (current.vacuity ?? "not checked").replace(/-/g, " ")}
-                        </dd>
-                      </>
-                    )}
-                    {currentWitness && (
-                      <>
-                        <dt>Witness</dt>
-                        <dd>
-                          <button className="link mono" onClick={() => openTrace(current.name)} title="Open non-vacuity witness waveform">
-                            Witness: {currentWitness}
-                          </button>
-                        </dd>
-                      </>
-                    )}
-                    {current.proof_core && (() => {
-                      const needed = current.proof_core.needed_assumptions ?? [];
-                      const states = current.proof_core.states ?? [];
-                      const inputs = current.proof_core.inputs ?? [];
-                      return (
-                        <>
-                          <dt title="Minimal assumption, state & input cone supporting this proof">Proof core</dt>
-                          <dd
-                            className="proof-core-summary mono"
-                            title={`Needed assumptions: ${needed.join(", ") || "none"} · States: ${states.join(", ") || "none"} · Inputs: ${inputs.join(", ") || "none"}`}
-                          >
-                            <span>
-                              {needed.length} assume{needed.length === 1 ? "" : "s"}
-                              {needed.length > 0 ? ` (${needed.join(", ")})` : ""}
-                            </span>
-                            <span>·</span>
-                            <span>
-                              {states.length} state{states.length === 1 ? "" : "s"}
-                            </span>
-                            <span>·</span>
-                            <span>
-                              {inputs.length} input{inputs.length === 1 ? "" : "s"}
-                            </span>
-                          </dd>
-                        </>
-                      );
-                    })()}
-                    {current.ai && (
-                      <>
-                        <dt>Origin</dt>
-                        <dd>Added through the AI interface</dd>
-                      </>
-                    )}
-                    {!!current.under_ai?.length && (
-                      <>
-                        <dt title="AI-added assumptions and cut points that were in the model when this result was found">Under</dt>
-                        <dd className="mono" title={current.under_ai.join(", ")}>{current.under_ai.join(", ")} (AI-added)</dd>
-                      </>
-                    )}
-                    <dt>Trace</dt>
-                    <dd>
-                      {currentTrace ? (
-                        <button className="link mono" onClick={() => openTrace(current.name)} title="Open in the trace tab">
-                          Trace: {currentTrace}
-                          {current.status.depth != null ? ` · ${current.status.depth + 1} cycles` : ""}
-                        </button>
-                      ) : (
-                        "—"
-                      )}
-                    </dd>
-                    <dt>Source</dt>
-                    <dd>
-                      {fileName ? (
-                        <button className="link mono" onClick={() => setCenter("source")} title={current.source ? `${srcPath}:${focusLine}` : "Not recorded; best guess in the top file"}>
-                          {fileName}
-                          {focusLine ? `:${focusLine}` : ""}
-                        </button>
-                      ) : (
-                        "—"
-                      )}
-                    </dd>
-                  </dl>
-                  <div className="details-actions">
-                    {current.kind !== "assume" && (
-                      <button className="btn" disabled={!idle} onClick={proveSelected}>
-                        Re-prove
-                      </button>
-                    )}
-                    <button
-                      className="btn"
-                      disabled={!hasTrace}
-                      title={hasTrace ? `Open ${currentTrace}` : "No trace for this result"}
-                      onClick={() => openTrace(current.name)}
-                    >
-                      Visualize trace
-                    </button>
-                    {currentWitness && !hasTrace && (
-                      <button
-                        className="btn"
-                        title={`Open witness trace (${currentWitness})`}
-                        onClick={() => openTrace(current.name)}
-                      >
-                        Open witness
-                      </button>
-                    )}
-                    {current.kind !== "assume" && (
-                      <button className="btn" onClick={() => openSchematic(current.name)} title="Open COI & causal schematic">
-                        Schematic
-                      </button>
-                    )}
-                    {hasTrace && (
-                      <button
-                        className="btn"
-                        onClick={() => void launchCexWalkthrough(current.name)}
-                        title="Run why_cex and launch a synchronized 3-way guided CEX walkthrough"
-                      >
-                        ✦ Explain CEX
-                      </button>
-                    )}
-                  </div>
+                  <ProofDossier
+                    prop={current}
+                    fileName={fileName}
+                    srcPath={srcPath}
+                    focusLine={focusLine}
+                    idle={idle}
+                    compact
+                    onProveSelected={proveSelected}
+                    onOpenTrace={openTrace}
+                    onOpenSchematic={openSchematic}
+                    onOpenSource={() => setCenter("source")}
+                    onExplainCex={(name) => void launchCexWalkthrough(name)}
+                  />
                 </div>
                 <div className="details-right">
                   <SourceView text={source} focus={focusLine} focusEnd={focusEnd} />

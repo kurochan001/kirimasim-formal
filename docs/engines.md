@@ -1,5 +1,11 @@
 # Engines
 
+InFormal implements **~31,000 LOC of native Rust formal engines** (bit-level, word-level, AIG preprocessing, SAT/interpolation, and cooperative portfolio orchestration) alongside optional external model checkers configured in `config/engines.toml`.
+
+For the user-facing convergence ladder, see [Convergence & Engines](guide/convergence-and-engines.md). For the paper-aligned engine taxonomy, standalone benchmarking protocol, `svmeta/v1` RTL metadata sidecar, and next-generation engine roadmap (`Orbit-IC3`, `Split-IC3`, `DiffRepair`, `PhaseFold`, `IC3-Sim`, `Pulse`, `Cone-IC3`, `TaintSlice`, `HotCut`, `PolySEC`), see [Engine RFCs & Roadmap](rfcs/README.md) and the top-level [engines catalog](https://github.com/mayurkubavat/informal/blob/main/engines/README.md).
+
+## External engines (phase 0)
+
 Phase 0 runs existing model checkers as child processes. Each one is an
 `[[engine]]` entry in `config/engines.toml`.
 
@@ -188,14 +194,16 @@ An in-process engine implements `informal_engine::Engine` directly instead.
 ## Verdict trust
 
 Every SAFE and UNSAFE from an in-house engine is checked on the model as
-loaded before it is reported (`crates/informal-bmc/src/certify.rs`; D8 in
+loaded before it is reported (`engines/core/cert/src/certify/`; D8 in
 `docs/decisions.md`): an invariant by three fresh SAT queries, a
 k-induction proof by its base and step, a counterexample by simulation.
-A verdict that fails is withdrawn to `unknown`. External engines are
-only as trustworthy as they are; Certifaiger certificates and AIGER
-witnesses in the competition's formats are still to do. The portfolio
-reports engines that contradict each other as `unknown (engine
-conflict)` rather than picking one.
+A verdict that fails is withdrawn to `unknown`. Passing `--certificate <dir>`
+exports independent witness circuits and traces validated externally by
+Certifaiger + Kissat (`aigsim` for bit-level SAT, `BtorSim` for word-level
+Btor2 SAT; see [Certificates](certificates.md)). External engines with
+`validate_files = true` (e.g., `ric3`) also have their certificates checked
+before their verdicts are trusted. The portfolio reports engines that
+contradict each other as `unknown (engine conflict)` rather than picking one.
 
 ## Shrinking a disagreement
 
@@ -205,7 +213,7 @@ command keeps exiting 0 (`--test CMD`, with `{}` standing for the
 candidate's path). It never runs informal's own preprocessing, since the
 bug may be there: it only turns latches and AND gates into free inputs,
 inputs and latches into constants, keeps one bad state and drops
-constraints, in halving chunks (`crates/informal-aig/src/reduce.rs`).
+constraints, in halving chunks (`engines/core/aig/src/reduce.rs`).
 
 Example, from the ABC note above: ABC `pdr` without `fold` against
 `informal-ic3` on `2019/wolf/2019C/zipversa_composecrc_prf-p12` (safe;

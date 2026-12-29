@@ -7,6 +7,8 @@
 //! command and the reset are bound and compiled here too, so no source file
 //! is copied or edited.
 
+#![warn(missing_docs)]
+
 pub mod assist;
 pub mod cache;
 mod compile_lower;
@@ -38,14 +40,20 @@ pub use struct_graph::{
 pub use svlang::semantic::PortDir;
 use svlang::{ElaboratedDesign, ScopeNode, SymbolKind};
 pub use types::{
-    split_trace, ClockInfo, Design, DesignStats, Diagnostic, Instance, Lowered, MacroArgInfo,
-    MacroCallSite, MemoryInfo, Request, ResetInfo, RtlProperty, Scope, ScopeSignal, Signal,
-    SourceSpan, TickReset, TRACE_MARKER,
+    split_trace, Btor2XSource, Btor2XSources, ClockInfo, Design, DesignStats, Diagnostic, Instance,
+    Lowered, MacroArgInfo, MacroCallSite, MemoryInfo, NonResettableRegs, Request, ResetInfo,
+    RtlProperty, Scope, ScopeSignal, Signal, SourceSpan, TickReset, TRACE_MARKER,
 };
 
 /// Memories up to this many words become one register per word; larger
 /// ones stay Btor2 arrays (which only some engines take).
 pub const BLAST_WORDS: usize = 4096;
+
+/// Maximum total bit budget (`depth * width`) for automatically blasting a
+/// memory into per-word registers; wider/deeper memories stay `Sort::Array`
+/// (and drop cleanly out of COI if unused, or can be abstracted via
+/// `abstract -memory` / `elaborate -bbox_a_bits`).
+pub const BLAST_MAX_BITS: usize = 8192;
 
 /// Elaborate and lower the design to a Btor2 model. Every labelled
 /// immediate assertion becomes a `bad` line named by its label, and

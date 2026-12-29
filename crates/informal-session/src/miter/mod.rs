@@ -16,6 +16,7 @@ mod replay;
 pub use builder::build_miter_btor2;
 pub use replay::{replay_miter_cex, sanitize_tag};
 
+/// Resolved BTOR2 signal reference returned by [`resolve_signal`].
 #[derive(Debug, Clone)]
 pub struct ResolvedSig {
     /// Signed node reference (`+id` or `-id`).
@@ -28,15 +29,33 @@ pub struct ResolvedSig {
     pub name: String,
 }
 
+/// Conditional divergence or corruption hook attached to a BTOR2 node in [`MiterSpec`].
 #[derive(Debug, Clone)]
 pub struct CondDivergence {
+    /// Positive BTOR2 node ID of the target signal or state.
     pub node_id: u32,
     /// 1-bit signed node ref in the original model; when true in copy k,
     /// copy k sees an independent fresh input instead of the functional node.
     pub corrupt_cond: i64,
+    /// Short label used to name synthesized divergence inputs.
     pub label: String,
 }
 
+/// How [`MiterSpec::guard_ref`] gates the 2-copy miter inequality obligation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GuardMode {
+    /// Fire only when the guard is `1` in both copies and the observed target
+    /// differs: `g0 & g1 & (obs0 != obs1)` (used by `check_spv` and opt-in
+    /// `check_xprop -cond_known_only`).
+    #[default]
+    BothTrue,
+    /// Enforce `!isunknown(valid) && (valid |-> !isunknown(target))`: fire if
+    /// the guard itself diverges between copies (`g0 != g1`) or if the guard
+    /// holds and the target diverges: `(g0 != g1) | (g0 & (obs0 != obs1))`.
+    CleanAndValid,
+}
+
+/// Configuration specifying how [`build_miter_btor2`] constructs a 2-safety miter.
 #[derive(Debug, Clone)]
 pub struct MiterSpec {
     /// Primary/cut/X `Op::Input` line IDs allowed to differ between Copy 0 and Copy 1.
@@ -59,8 +78,10 @@ pub struct MiterSpec {
     pub tied_uninit_states: HashSet<u32>,
     /// Model steps from 0 to skip before asserting `obs_0 == obs_1` (e.g. reset window).
     pub skip_steps: u32,
-    /// Optional 1-bit enabling guard (signed node ref in Copy 0, required true in both copies).
+    /// Optional 1-bit enabling guard (signed node ref evaluated in both copies).
     pub guard_ref: Option<i64>,
+    /// How [`Self::guard_ref`] gates the observation inequality check.
+    pub guard_mode: GuardMode,
     /// Target observation `(node_ref, width, target_symbol)` checked for `obs_0 != obs_1`.
     pub target: (i64, u32, String),
     /// Append `; informal-trace-outputs` with `m0.*` / `m1.*` outputs for VCD replay and `why_cex`.
@@ -277,21 +298,7 @@ pub fn collect_xprop_sinks(
 }
 
 pub(super) fn sanitize_btor_sym(sym: &str) -> String {
-    let s: String = sym
-        .chars()
-        .map(|c| {
-            if c.is_whitespace() || c == ';' {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    if s.is_empty() {
-        "sig".to_string()
-    } else {
-        s
-    }
+    crate::sym_util::sanitize_btor_sym(sym)
 }
 
 pub(super) fn is_internal_helper(sym: &str) -> bool {

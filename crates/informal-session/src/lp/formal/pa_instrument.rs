@@ -172,19 +172,37 @@ fn compile_comparable_pair(
 /// Synthesized Btor2 power-state signals for one UPF power domain.
 #[derive(Debug, Clone)]
 pub struct DomainBtorSignals {
+    /// Power domain identifier in `ResolvedPowerIntent`.
     pub pd_id: PowerDomainId,
+    /// Domain name.
     pub name: String,
+    /// 1-bit Btor2 ref that is `1` when the domain primary supply is powered ON.
     pub on: i64,
+    /// 1-bit Btor2 ref that is `1` when domain isolation is active.
     pub iso: i64,
+    /// 1-bit Btor2 ref that is `1` when retention save/restore is active.
     pub ret: i64,
     /// Unconditional power-off corruption OR `CORRUPT_ON_ACTIVITY` trigger.
     pub corrupt: i64,
     /// State corruption (`corrupt` OR `CORRUPT_STATE_ON_ACTIVITY` trigger).
     pub state_corrupt: i64,
+    /// Optional 1-bit Btor2 ref for retention save trigger.
     pub ret_save: Option<i64>,
+    /// Optional 1-bit Btor2 ref for retention `-save_condition`.
+    pub ret_save_cond: Option<i64>,
+    /// Optional 1-bit Btor2 ref for retention restore trigger.
     pub ret_restore: Option<i64>,
+    /// Optional 1-bit Btor2 ref for retention `-restore_condition`.
+    pub ret_restore_cond: Option<i64>,
+    /// Optional 1-bit Btor2 ref for retention `-retention_condition`.
+    pub ret_hold_cond: Option<i64>,
+    /// Optional 1-bit Btor2 ref indicating the retention backup supply is ON.
     pub ret_backup_on: Option<i64>,
+    /// Optional 1-bit Btor2 ref indicating the isolation supply is ON.
     pub iso_supply_on: Option<i64>,
+    /// Optional 1-bit Btor2 ref that holds `1` after hardware reset completes.
+    pub post_reset: Option<i64>,
+    /// True when the domain can power down or enter a corrupting SIMSTATE.
     pub is_corruptible: bool,
 }
 
@@ -250,10 +268,22 @@ pub fn synthesize_domain_signals(
             Some(pr) => em.and1(pr, s),
             None => s,
         });
+        let ret_save_cond = ctrl
+            .ret_save_cond_expr
+            .as_ref()
+            .and_then(|e| compile_bool_expr(em, e, &ctrl.scope, top).ok());
         let ret_restore = raw_ret_restore.map(|r| match post_reset {
             Some(pr) => em.and1(pr, r),
             None => r,
         });
+        let ret_restore_cond = ctrl
+            .ret_restore_cond_expr
+            .as_ref()
+            .and_then(|e| compile_bool_expr(em, e, &ctrl.scope, top).ok());
+        let ret_hold_cond = ctrl
+            .ret_hold_cond_expr
+            .as_ref()
+            .and_then(|e| compile_bool_expr(em, e, &ctrl.scope, top).ok());
         let ret_backup_on = ctrl
             .ret_backup_on_expr
             .as_ref()
@@ -338,9 +368,13 @@ pub fn synthesize_domain_signals(
             corrupt,
             state_corrupt,
             ret_save,
+            ret_save_cond,
             ret_restore,
+            ret_restore_cond,
+            ret_hold_cond,
             ret_backup_on,
             iso_supply_on,
+            post_reset,
             is_corruptible: ctrl.is_corruptible(),
         });
     }

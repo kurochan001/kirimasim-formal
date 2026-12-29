@@ -74,6 +74,7 @@ RUN git clone -q https://github.com/arminbiere/cadical /opt/cadical \
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY engines ./engines
 
 # Setting INFORMAL_CADICAL_DIR pins static libcadical.a and skips Bitwuzla/GMP/MPFR.
 ENV INFORMAL_CADICAL_DIR=/opt/cadical

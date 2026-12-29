@@ -1,3 +1,6 @@
+//! Formal App MCP tool definitions and schemas (`check_cov`, `check_conn`,
+//! `check_xprop`, `check_spv`, `check_sec`, `check_csr`, and `check_protocol`).
+
 use super::{b, list, n, obj, one_of, property, proposal, s, Tool};
 
 pub(super) fn all() -> Vec<Tool> {
@@ -79,6 +82,9 @@ pub(super) fn all() -> Vec<Tool> {
                     ("targets", list(one_of(&["outputs", "control", "memories", "assertions", "all"], ""), "")),
                     ("x_sources", list(s(""), "Additional signals allowed to diverge with X")),
                     ("to", list(s(""), "Explicit sink signals to check")),
+                    ("cond", s("Optional SystemVerilog valid/enable qualifier expression")),
+                    ("cond_known_only", b("When true, waive X on `cond` itself instead of requiring `!isunknown(cond)`")),
+                    ("time_limit", s("Optional per-target time limit duration (e.g. `10s`, `500ms`)")),
                     ("rationale", s("Why (optional in propose mode)")),
                 ],
                 &["action"],

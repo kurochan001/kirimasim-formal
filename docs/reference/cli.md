@@ -134,8 +134,10 @@ informal lower [files] [OPTIONS]
 | `--top <TOP>` | — |  |
 | `-D <DEFINE>` | — | Preprocessor defines (NAME or NAME=VALUE) |
 | `--skip-initial-checks` | — | Leave out assertions in initial blocks that check a signal at time zero (otherwise not supported) |
-| `--isunknown-is-false` | — | Lower $isunknown as 0 (otherwise not supported) |
+| `--isunknown-is-false` | — | Lower $isunknown as 0 and ===/!== against X/Z literals as 0/1 in 2-state |
+| `--strict-case-eq` | — | Reject all 4-state ===/!== comparisons instead of lowering known-operand ones in 2-state |
 | `--x-zero` | — | Lower X/Z constant bits ('x, out-of-range array reads) as 0 instead of fresh free inputs |
+| `--emit-svmeta <EMIT_SVMETA>` | — | Write `svmeta/v1` RTL semantic metadata JSON sidecar (RFC-000) to this path |
 
 ### `informal shell`
 
@@ -158,6 +160,7 @@ informal shell [script] [OPTIONS]
 | `--junit <PATH>` | — | Write JUnit XML summary of proved/falsified/covered properties after executing the script |
 | `--fail-on-cex` | — | Exit with status 10 if any assertion has a counterexample (or cover is unreachable) |
 | `--certificate <DIR>` | — | Write the certificate of every property the in-house engines settle into this directory, as `check --certificate` does for a model (docs/certificates.md) |
+| `-j, --jobs <N>` | — | Maximum independent properties proved concurrently within a task (`0` = auto bounded by host cores, `1` = sequential) |
 
 ### `informal mcp`
 

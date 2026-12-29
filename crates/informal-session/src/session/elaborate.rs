@@ -1,18 +1,43 @@
+//! Design elaboration, RTL/SVA lowering to BTOR2, and per-property model extraction
+//! for [`Session`].
+
 use super::types::*;
-use super::{drop_assumptions, has_target, only_target, target_name};
+use super::{drop_assumptions, has_leading_clock, has_target, only_target, target_name};
 use anyhow::bail;
 
 impl Session {
-    /// The Btor2 model property `i` is proved on: the whole design with
-    /// every assumption of its task and this one target. Lowers the design.
+    /// The COI-pruned Btor2 model property `i` is proved on: the property's
+    /// backward cone with every active assumption of its task (excluding its
+    /// own `assume -from_assert` helper) and this one target. Lowers the design.
     pub fn model_for(&self, i: usize) -> Result<String, String> {
-        let (btor, _) = self.lower(&self.props[i].task)?;
+        let task = &self.props[i].task;
+        let (btor, _) = self.lower(task)?;
         let keep = self.check_name(i);
+        let self_helpers: Vec<String> = self
+            .props
+            .iter()
+            .filter(|p| {
+                p.enabled
+                    && p.kind == Kind::Assume
+                    && &p.task == task
+                    && p.from_assert.as_deref() == Some(keep.as_str())
+            })
+            .map(|p| target_name(&p.name))
+            .collect();
+        let (model, _) = informal_svlang::split_trace(&btor);
+        if let Ok(parsed) = informal_ir::parse(model) {
+            let pruned = informal_ir::isolate_target_and_prune(&parsed, &keep, &self_helpers)
+                .ok_or_else(|| format!("no check named {keep} in the model"))?;
+            return Ok(informal_ir::print(&pruned));
+        }
         if !has_target(&btor, &keep) {
             return Err(format!("no check named {keep} in the model"));
         }
-        let (model, _) = informal_svlang::split_trace(&btor);
-        Ok(only_target(model, &keep))
+        let mut iso = only_target(model, &keep);
+        if !self_helpers.is_empty() {
+            iso = drop_assumptions(&iso, &self_helpers);
+        }
+        Ok(iso)
     }
 
     /// With slang's view of the design, reject names the top module does
@@ -43,6 +68,12 @@ impl Session {
         for c in &self.clocks {
             self.check_names(&c.signal)
                 .map_err(|e| format!("clock {}: {e}", c.signal))?;
+        }
+        for group in &self.async_clock_groups {
+            for sig in group {
+                self.check_names(sig)
+                    .map_err(|e| format!("clock -async {sig}: {e}"))?;
+            }
         }
         Ok(())
     }
@@ -80,6 +111,7 @@ impl Session {
             .collect()
     }
 
+    /// Elaborates the analyzed SystemVerilog design (optionally overriding the `top` module).
     pub fn elaborate(&mut self, top: Option<String>) -> anyhow::Result<()> {
         if let Some(t) = top {
             self.design.top = Some(t);
@@ -136,10 +168,15 @@ impl Session {
             black_box_modules: self.design.bbox.clone(),
             bbox_mul_width: self.design.bbox_mul,
             bbox_array_words: self.design.bbox_a,
+            bbox_array_bits: self.design.bbox_a_bits,
+            blast_max_bits: self.blast_max_bits,
             trace_outputs: false,
             skip_initial_checks: self.design.skip_initial_checks,
             verify_initial_checks: self.design.verify_initial_checks,
             isunknown_is_false: self.design.isunknown_is_false,
+            strict_isunknown: self.design.strict_isunknown,
+            strict_case_eq: self.design.strict_case_eq,
+            transparent_async_reset: self.transparent_async_reset,
             ..Default::default()
         };
         self.design.hierarchy.clear();
@@ -384,6 +421,38 @@ impl Session {
         }
     }
 
+    /// True when `p` is an `assume -from_assert` helper for a top-module RTL
+    /// liveness assertion whose standalone source text carries an explicit
+    /// leading clock and no enclosing procedural enabling guard, so it can be
+    /// recompiled directly by svlang as a command `assume property`.
+    fn is_top_rtl_liveness_helper(&self, p: &Property) -> bool {
+        if !p.enabled || p.kind != Kind::Assume || !p.rtl_from_assert || p.macro_call.is_some() {
+            return false;
+        }
+        let Some(orig) = p.from_assert.as_deref() else {
+            return false;
+        };
+        let Some(top) = self.design.top.as_deref() else {
+            return false;
+        };
+        let in_top = orig
+            .strip_prefix(top)
+            .and_then(|r| r.strip_prefix('.'))
+            .is_some_and(|rest| !rest.is_empty() && !rest.contains('.'));
+        if !in_top
+            || p.expr.trim().is_empty()
+            || !has_leading_clock(&p.expr)
+            || self.check_names(&p.expr).is_err()
+        {
+            return false;
+        }
+        self.elab.as_ref().is_some_and(|d| {
+            d.properties
+                .iter()
+                .any(|f| target_name(&f.name) == orig && f.liveness && !f.has_proc_enable)
+        })
+    }
+
     /// The enabled properties given by command, each as the name of its
     /// check and a whole directive on its clock: its own clocking event, or
     /// the first declared clock.
@@ -391,7 +460,7 @@ impl Session {
         let mut out = Vec::new();
         let given = |p: &&Property| {
             !p.rtl
-                && !p.rtl_from_assert
+                && (!p.rtl_from_assert || self.is_top_rtl_liveness_helper(p))
                 && !p.miter_backed
                 && p.copy_of.is_none()
                 && p.enabled
@@ -399,7 +468,7 @@ impl Session {
         };
         for p in self.props.iter().filter(given) {
             let expr = p.expr.trim();
-            let clocked = if expr.starts_with('@') {
+            let clocked = if has_leading_clock(expr) {
                 expr.to_string()
             } else {
                 let c = self.clocks.first().ok_or_else(|| {
@@ -408,7 +477,15 @@ impl Session {
                         p.name
                     )
                 })?;
-                format!("@({} {}) {expr}", c.edge, c.signal)
+                let wrap_rst = !self.async_clock_groups.is_empty()
+                    && p.kind != Kind::Assume
+                    && !expr.starts_with("disable");
+                match (wrap_rst, &self.reset) {
+                    (true, Some(rst)) => {
+                        format!("@({} {}) disable iff ({rst}) ({expr})", c.edge, c.signal)
+                    }
+                    _ => format!("@({} {}) {expr}", c.edge, c.signal),
+                }
             };
             out.push((
                 target_name(&p.name),
@@ -428,7 +505,8 @@ impl Session {
         &self,
         task: &str,
     ) -> Result<(String, Vec<informal_svlang::RtlProperty>), String> {
-        self.lower_opts(task, false, false)
+        self.lower_opts_full(task, false, false)
+            .map(|l| (l.btor2, l.properties))
     }
 
     pub(crate) fn lower_for_coverage(
@@ -437,15 +515,40 @@ impl Session {
         branch_covers: bool,
         toggle_covers: bool,
     ) -> Result<(String, Vec<informal_svlang::RtlProperty>), String> {
-        self.lower_opts(task, branch_covers, toggle_covers)
+        self.lower_opts_full(task, branch_covers, toggle_covers)
+            .map(|l| (l.btor2, l.properties))
     }
 
-    fn lower_opts(
+    /// Lowers `task` and returns the full [`informal_svlang::Lowered`] payload
+    /// (including `x_sources` and `anyconst_states`) with task assumptions and
+    /// abstractions applied to `btor2`.
+    pub(crate) fn lower_for_xprop(&self, task: &str) -> Result<informal_svlang::Lowered, String> {
+        self.lower_opts_full(task, false, false)
+    }
+
+    fn lower_opts_full(
         &self,
         task: &str,
         branch_covers: bool,
         toggle_covers: bool,
-    ) -> Result<(String, Vec<informal_svlang::RtlProperty>), String> {
+    ) -> Result<informal_svlang::Lowered, String> {
+        let top_prefix = self
+            .design
+            .top
+            .as_deref()
+            .map(|t| format!("{t}."))
+            .unwrap_or_default();
+        let blast_exclude: Vec<String> = self
+            .memory_abstractions
+            .iter()
+            .map(|m| {
+                if !top_prefix.is_empty() && !m.signal.starts_with(&top_prefix) {
+                    format!("{top_prefix}{}", m.signal)
+                } else {
+                    m.signal.clone()
+                }
+            })
+            .collect();
         let req = informal_svlang::Request {
             files: self.design.files.clone(),
             defines: self.design.defines.clone(),
@@ -473,6 +576,9 @@ impl Session {
                 .iter()
                 .map(|c| (c.signal.clone(), c.factor, c.phase))
                 .collect(),
+            async_clock_groups: self.async_clock_groups.clone(),
+            async_progress: self.async_progress,
+            transparent_async_reset: self.transparent_async_reset,
             cover_targets: true,
             precondition_covers: self.preconditions && !branch_covers && !toggle_covers,
             witness_covers: (self.witnesses || self.effort == Effort::Max)
@@ -480,31 +586,42 @@ impl Session {
                 && !toggle_covers,
             bbox_mul_width: self.design.bbox_mul,
             bbox_array_words: self.design.bbox_a,
+            bbox_array_bits: self.design.bbox_a_bits,
+            blast_max_bits: self.blast_max_bits,
+            blast_exclude,
             branch_covers,
             toggle_covers,
             reset: self.reset.clone(),
+            non_resettable_regs: self.non_resettable_regs,
             tick: self.tick_reset(),
             skip_initial_checks: self.design.skip_initial_checks,
             verify_initial_checks: self.design.verify_initial_checks,
             isunknown_is_false: self.design.isunknown_is_false,
+            strict_isunknown: self.design.strict_isunknown,
+            strict_case_eq: self.design.strict_case_eq,
             ..Default::default()
         };
         if let Some(w) = req.bbox_mul_width {
-            self.log(&format!(
-                "elaborate -bbox_mul {w}: variable-by-variable multipliers/dividers of width >= {w} are free cuts in this model"
-            ));
+            self.log(&format!("elaborate -bbox_mul {w}: variable-by-variable multipliers/dividers of width >= {w} are free cuts in this model"));
         }
         if let Some(n) = req.bbox_array_words {
-            self.log(&format!(
-                "elaborate -bbox_a {n}: memories of >= {n} words have free read ports in this model"
-            ));
+            self.log(&format!("elaborate -bbox_a {n}: memories of >= {n} words have free read ports in this model"));
+        }
+        if let Some(bits) = req.bbox_array_bits {
+            self.log(&format!("elaborate -bbox_a_bits {bits}: memories of >= {bits} total bits have free read ports in this model"));
         }
         // What the user chose to leave out is said with every model.
         if req.skip_initial_checks {
             self.log("set_lowering skip_initial_checks is on: assertions in initial blocks that check a signal at time zero are left out of this model");
         }
-        if req.isunknown_is_false {
-            self.log("set_lowering isunknown_is_false is on: $isunknown is 0 in this model, so a property that only says a signal is known holds without saying anything about the design");
+        match (req.strict_isunknown, req.isunknown_is_false, req.strict_case_eq) {
+            (false, true, false) => self.log("set_lowering isunknown_is_false is on: $isunknown is 0 and ===/!== against X/Z literals are 0/1 in this model"),
+            (false, true, true) => self.log("set_lowering isunknown_is_false and strict_case_eq are on: $isunknown is 0; all 4-state ===/!== comparisons are rejected"),
+            (false, false, true) => self.log("set_lowering strict_case_eq is on: all 4-state ===/!== comparisons are rejected"),
+            (true, _, true) => self.log("set_lowering strict_isunknown and strict_case_eq are on: all 4-state $isunknown calls and ===/!== comparisons are rejected"),
+            (true, true, false) => self.log("set_lowering strict_isunknown is on (overriding isunknown_is_false for $isunknown): all 4-state $isunknown calls are rejected; ===/!== against X/Z literals are 0/1"),
+            (true, false, false) => self.log("set_lowering strict_isunknown is on: all 4-state $isunknown calls (including SVA properties) are rejected"),
+            (false, false, false) => {}
         }
         if !(req.black_box_modules.is_empty() && req.black_box_instances.is_empty()) {
             self.log(&format!(
@@ -534,7 +651,7 @@ impl Session {
             return Err("stopped".into());
         }
         let cancel = Some(self.stop.as_ref());
-        let l = match self.compiled.as_deref() {
+        let mut l = match self.compiled.as_deref() {
             Some(c) if c.matches_request(&req) && c.is_fresh() => {
                 informal_svlang::lower_from_compiled_cancel(c, &req, cancel)
             }
@@ -549,7 +666,7 @@ impl Session {
         if l.ok {
             let disabled = self.disabled_rtl_assumptions(task);
             let mut btor2 = if disabled.is_empty() {
-                l.btor2
+                std::mem::take(&mut l.btor2)
             } else {
                 let of = match task {
                     EMBEDDED => String::new(),
@@ -566,7 +683,11 @@ impl Session {
                 .props
                 .iter()
                 .filter(|p| {
-                    p.enabled && p.kind == Kind::Assume && p.task == task && p.rtl_from_assert
+                    p.enabled
+                        && p.kind == Kind::Assume
+                        && p.task == task
+                        && p.rtl_from_assert
+                        && !self.is_top_rtl_liveness_helper(p)
                 })
                 .filter_map(|p| {
                     p.from_assert
@@ -575,7 +696,7 @@ impl Session {
                 })
                 .collect();
             if !rtl_helpers.is_empty() {
-                btor2 = inject_rtl_assert_assumptions(&btor2, &rtl_helpers);
+                btor2 = inject_rtl_assert_assumptions(&btor2, &rtl_helpers)?;
             }
             if !self.counter_abstractions.is_empty() {
                 self.log(&format!(
@@ -588,9 +709,21 @@ impl Session {
                     self.design.top.as_deref(),
                 )?;
             }
-            Ok((btor2, l.properties))
+            if !self.memory_abstractions.is_empty() {
+                self.log(&format!(
+                    "memory abstractions active in this model: {}. A proof holds for the design; a counterexample may use an untracked-address read value",
+                    crate::complexity::format_memory_abstractions(&self.memory_abstractions)
+                ));
+                btor2 = crate::complexity::apply_memory_abstractions(
+                    &btor2,
+                    &self.memory_abstractions,
+                    self.design.top.as_deref(),
+                )?;
+            }
+            l.btor2 = btor2;
+            Ok(l)
         } else {
-            Err(format!("svlang: {}", l.errors.join("; ")))
+            Err(format!("svlang: {}", l.errors.join("\n")))
         }
     }
 
@@ -648,10 +781,16 @@ impl Session {
 }
 
 /// Injects `constraint <-bad_arg> <assume_sym>` lines for RTL assertions promoted via
-/// `assume -from_assert`, bumping trailing `; informal-trace-outputs` IDs to stay monotonic.
-fn inject_rtl_assert_assumptions(btor: &str, helpers: &[(String, String)]) -> String {
+/// `assume -from_assert`, emitting one constraint per matching `bad` line (`INF-H7`),
+/// failing closed on uncompiled `justice` liveness targets (`MC-8`), and bumping trailing
+/// `; informal-trace-outputs` IDs to stay monotonic.
+pub(super) fn inject_rtl_assert_assumptions(
+    btor: &str,
+    helpers: &[(String, String)],
+) -> Result<String, String> {
     let (core, trace_sec) = informal_svlang::split_trace(btor);
-    let mut bad_args: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+    let mut bad_args: std::collections::HashMap<&str, Vec<i64>> = std::collections::HashMap::new();
+    let mut justice_syms: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut max_core_id: u32 = 0;
     for l in core.lines() {
         let w: Vec<&str> = l.split_whitespace().collect();
@@ -660,22 +799,35 @@ fn inject_rtl_assert_assumptions(btor: &str, helpers: &[(String, String)]) -> St
         }
         if w.get(1) == Some(&"bad") {
             if let (Some(Ok(arg)), Some(&sym)) = (w.get(2).map(|s| s.parse::<i64>()), w.get(3)) {
-                bad_args.insert(sym, arg);
+                bad_args.entry(sym).or_default().push(arg);
+            }
+        } else if let Some(("justice", sym)) = super::target_of(l) {
+            if !sym.is_empty() {
+                justice_syms.insert(sym);
             }
         }
     }
     let mut extra = String::new();
     let mut added: u32 = 0;
     for (orig_sym, assume_sym) in helpers {
-        if let Some(&bad_arg) = bad_args.get(orig_sym.as_str()) {
-            added += 1;
-            let cid = max_core_id + added;
-            let hold_arg = -bad_arg;
-            extra.push_str(&format!("{cid} constraint {hold_arg} {assume_sym}\n"));
+        if justice_syms.contains(orig_sym.as_str()) {
+            return Err(format!(
+                "assume -from_assert on liveness property '{orig_sym}' is not supported by raw bad-negation; declare an assume property instead"
+            ));
+        }
+        if let Some(args) = bad_args.get(orig_sym.as_str()) {
+            for &bad_arg in args {
+                added += 1;
+                extra.push_str(&format!(
+                    "{} constraint {} {assume_sym}\n",
+                    max_core_id + added,
+                    -bad_arg
+                ));
+            }
         }
     }
     if added == 0 {
-        return btor.to_string();
+        return Ok(btor.to_string());
     }
     let mut out = String::with_capacity(btor.len() + extra.len() + 64);
     out.push_str(core);
@@ -683,19 +835,16 @@ fn inject_rtl_assert_assumptions(btor: &str, helpers: &[(String, String)]) -> St
         out.push('\n');
     }
     out.push_str(&extra);
-    if !trace_sec.is_empty() {
-        for l in trace_sec.lines() {
-            let w: Vec<&str> = l.split_whitespace().collect();
-            if w.get(1) == Some(&"output") {
-                if let Some(Ok(oid)) = w.first().map(|s| s.parse::<u32>()) {
-                    let new_id = oid + added;
-                    out.push_str(&format!("{new_id} {}\n", w[1..].join(" ")));
-                    continue;
-                }
+    for l in trace_sec.lines() {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        if w.get(1) == Some(&"output") {
+            if let Some(Ok(oid)) = w.first().map(|s| s.parse::<u32>()) {
+                out.push_str(&format!("{} {}\n", oid + added, w[1..].join(" ")));
+                continue;
             }
-            out.push_str(l);
-            out.push('\n');
         }
+        out.push_str(l);
+        out.push('\n');
     }
-    out
+    Ok(out)
 }

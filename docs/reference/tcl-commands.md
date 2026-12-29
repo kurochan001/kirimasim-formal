@@ -16,7 +16,7 @@ Complete reference for all commands available in `informal shell`, generated dir
 
 - **Design Setup (Analyze, Elaborate, Clocks, Reset, Blackbox)** (18 commands)
 - **Properties, Cut Points, and Tasks** (12 commands)
-- **Proving, Engines, and Reporting** (22 commands)
+- **Proving, Engines, and Reporting** (24 commands)
 - **Debugging, Complexity, and Abstraction** (12 commands)
 - **Formal Apps** (17 commands)
 - **Environment, Vacuity, Lowering, and Proof Cache** (6 commands)
@@ -74,7 +74,7 @@ analyze -sv12 +incdir+rtl +define+FORMAL rtl/counter.sv
 Elaborate the analyzed SystemVerilog design with `svlang`
 
 ```tcl
-elaborate [-top M] [-parameter P V] [-bbox_m {M ...}] [-bbox_i {inst ...}] [-bbox_mul W] [-bbox_a N] [-disable_auto_bbox] [-no_preconditions] [-create_related_covers {precondition witness}]
+elaborate [-top M] [-parameter P V] [-bbox_m {M ...}] [-bbox_i {inst ...}] [-bbox_mul W] [-bbox_a N] [-bbox_a_bits B] [-disable_auto_bbox] [-no_preconditions] [-create_related_covers {precondition witness}]
 ```
 
 | Option | Description |
@@ -85,6 +85,7 @@ elaborate [-top M] [-parameter P V] [-bbox_m {M ...}] [-bbox_i {inst ...}] [-bbo
 | `-bbox_i <insts>` | Black-box specific instance hierarchy path(s) |
 | `-bbox_mul <bits>` | Auto-blackbox multipliers at or above `<bits>` width |
 | `-bbox_a <words>` | Auto-blackbox unpacked arrays/memories at or above `<words>` depth |
+| `-bbox_a_bits <bits>` | Auto-blackbox unpacked arrays/memories at or above `<bits>` total bits (`depth * width`) |
 | `-disable_auto_bbox` | Disable automatic complexity black-boxing |
 | `-no_preconditions` | Skip automatic precondition vacuity covers |
 | `-create_related_covers <kinds>` | Enable `precondition` and/or `witness` covers |
@@ -104,15 +105,16 @@ elaborate -top fifo -parameter DEPTH 8 -create_related_covers {precondition witn
 Declare primary or derived design clocks (or forward Tcl's built-in `clock`)
 
 ```tcl
-clock <sig> [-factor N] [-phase P] [-both_edges] | clock -clear | clock -none | clock -infer
+clock <sig> [-factor N] [-phase P] [-both_edges] | clock -async <sig ...> | clock -clear | clock -none | clock -infer
 ```
 
 | Option | Description |
 | --- | --- |
 | `-factor <N>` | Clock period multiplier relative to the primary clock |
 | `-phase <P>` | Clock phase offset |
+| `-async / -free` | Declare an asynchronous CDC clock group driven by an independent free tick input |
 | `-both_edges` | Accepted for compatibility (both edges handled by netlist) |
-| `-clear` | Clear declared clocks |
+| `-clear` | Clear declared clocks and asynchronous clock groups |
 | `-none` | Mark design as combinational (no clock) |
 | `-infer` | Auto-infer clocks from elaborated sequential elements |
 
@@ -129,15 +131,15 @@ clock clk
 Declare the formal reset condition held in cycle 0 and released thereafter
 
 ```tcl
-reset -expression {<expr>} | reset <expr> | reset -none | reset -analyze_only
+reset -expression {<expr>} [-non_resettable_regs 0|1|x] | reset <expr> | reset -none | reset -non_resettable_regs 0|1|x
 ```
 
 | Option | Description |
 | --- | --- |
 | `-expression / -expr <expr>` | Active-high reset predicate (e.g., `{!rst_n}` for active-low reset) |
 | `-none` | Run without an explicit reset constraint |
+| `-non_resettable_regs <0\|1\|x>` | Initial value for non-resettable registers (`x` unconstrained by default, `0` zero-init, `1` one-init) |
 | `-analyze_only` | Report reset structure without changing the session reset |
-| `-non_resettable_regs` | List registers without reset drivers |
 
 **Cross-flavor equivalent:** VCF: `create_reset`
 
@@ -262,7 +264,7 @@ create_clock <sig> [-period N] [-name N] [-initial V]
 
 | Option | Description |
 | --- | --- |
-| `-period <N>` | Clock period (used for relative clock ratios) |
+| `-period <N>` | Positive clock period (normalized into exact relative integer clock factors across declared clocks) |
 | `-name <N>` | Optional clock label |
 
 **Accepted & ignored vendor options:** `-initial`
@@ -674,6 +676,50 @@ set_engines [engine_name ...]
 
 ```tcl
 set_engines informal-bmc informal-kind informal-ic3
+```
+
+### `set_prove_parallel` (`common`)
+
+Configure bounded concurrent multi-property proving within a task
+
+```tcl
+set_prove_parallel [N|auto|off]
+```
+
+| Option | Description |
+| --- | --- |
+| `N` | Prove up to N independent properties concurrently under a shared CPU slot budget |
+| `auto` | Automatically bound concurrent properties to host CPU slots (default; caps liveness batches to 2) |
+| `off` | Alias for `1`: prove properties strictly sequentially |
+
+**Cross-flavor equivalent:** JG: `set_proofgrid_max_jobs` / CLI: `informal shell --jobs`
+
+**Notes:** Call with no arguments to query the current setting. Concurrent workers share one canonical-symbol LemmaHub, honour RSS backpressure under `set_prove_max_memory`, and preserve deterministic result ordering.
+
+```tcl
+set_prove_parallel 4
+```
+
+### `set_prove_max_memory` (`common`)
+
+Set a soft process-wide memory budget for in-process engines and parallel worker backpressure
+
+```tcl
+set_prove_max_memory [size|off]
+```
+
+| Option | Description |
+| --- | --- |
+| `<size>` | Soft memory budget with optional binary unit suffix (`4G`, `4096M`, `4GB`, `512MB`, `512K`, or plain bytes) |
+| `off` | Disable the soft memory budget (`0`, `none`, or `unlimited`) |
+
+**Cross-flavor equivalent:** CLI: `informal shell --mem-gb`
+
+**Notes:** Call with no arguments to query the current budget. Above 65% usage, parallel multi-property dispatch applies RSS backpressure before launching new workers; above 80% usage, the portfolio sheds heavy engines by shed rank before stopping all engines.
+
+```tcl
+set_prove_max_memory 4G
+set_prove_max_memory off
 ```
 
 ### `prove` (`jg`)
@@ -1188,27 +1234,29 @@ get_reset_info
 
 ### `abstract` (`common`)
 
-Apply sound over-approximate counter jump abstractions to accelerate deep proofs
+Apply sound over-approximate counter-jump or memory abstractions to accelerate deep proofs
 
 ```tcl
-abstract -counter <sig> [-threshold K] [-init_value V] [-task T] | abstract -list | abstract -clear
+abstract -counter <sig> [-threshold K] [-init_value V] [-task T] | abstract -memory <sig> [-slots K] | abstract -list | abstract -clear
 ```
 
 | Option | Description |
 | --- | --- |
 | `-counter <sig>` | Counter register signal to abstract |
-| `-threshold <K>` | Fast-forward jump threshold (`K - 1`) |
-| `-init_value <V>` | Optional initial/reset value hint |
+| `-threshold <K>` | Fast-forward jump threshold (`K - 1` for up-counters, `K + 1` for down-counters) |
+| `-init_value <V>` | Optional starting/reset value scoping the sound jump range |
+| `-memory <sig>` | Memory array state signal to abstract |
+| `-slots <K>` | Number of tracked address slots (`0` = pure free-read datapath abstraction, default `1`) |
 | `-task <T>` | Apply abstraction to a specific task |
 | `-list` | List active abstractions |
 | `-clear` | Remove active abstractions |
 
-**Cross-flavor equivalent:** JasperGold `abstract -counter`
+**Cross-flavor equivalent:** JasperGold `abstract -counter` / `abstract -memory`
 
-**Notes:** Sound over-approximation: a proof under counter abstraction implies the concrete design holds; spurious CEXs can be refined.
+**Notes:** Sound over-approximation: a proof under counter or memory abstraction implies the concrete design holds; spurious CEXs can be concretized or refined.
 
 ```tcl
-abstract -counter timeout_cnt_q -threshold 1000
+abstract -counter timeout_cnt_q -threshold 1000 -init_value 0
 ```
 
 ### `report_abstractions` (`common`)
@@ -1392,30 +1440,33 @@ check_cov -export_unr unr_mask.json -force
 Exact 2-copy self-composition Formal X-Propagation App
 
 ```tcl
-check_xprop (-init | -prove | -report | -list | -waiver | -clear) [options]
+check_xprop (-init | -to <sig> | -prove | -report | -list | -waiver | -clear) [options]
 ```
 
 | Option | Description |
 | --- | --- |
-| `-init` | Generate X-propagation targets (`-targets {outputs\|flops\|all}`, `-x_source`) |
-| `-targets <list>` | Observation targets: `outputs`, `flops`, `all`, or explicit signal list |
+| `-init` | Initialize X-propagation targets (`-targets {outputs\|control\|memories\|assertions\|all}`, `-x_source`, `-cond`, `-cond_known_only`) |
+| `-targets <list>` | Observation targets: `outputs`, `control`, `memories`, `assertions`, `all`, or explicit signal list |
 | `-x_source / -source <list>` | X injection sources: reset-less flops, X literals, undriven nets |
-| `-to <signals>` | Explicit target signals to check for X reachability |
+| `-to <signals>` | Explicit target signals to check for X reachability (combine with `-cond` for per-target qualification) |
+| `-cond <expr>` | Valid/enable qualifier expression; enforces `!isunknown(cond) && (cond \|-> !isunknown(target))` globally (`-init`) or per target (`-to <sig> -cond <expr>`) |
+| `-cond_known_only` | Opt-in waiver for X on `-cond` itself: check target divergence only when `cond` is `1` in both miter copies |
 | `-prove` | Prove all generated X-propagation checks |
 | `-report` | Print X-prop summary (`-file F [-force]`) |
 | `-waiver` | Add/remove/list X-prop waivers (`-add -instance <sig> -comment <text>`) |
 | `-task <T>` | Target task name (default `XProp`) |
-| `-time_limit <dur>` | Per-property time limit |
+| `-time_limit <dur>` | Per-target time limit (e.g. `10s`, `500ms`) |
 | `-clear` | Clear X-prop state |
 
 **Accepted & ignored vendor options:** `-bg`, `-silent`
 
 **Cross-flavor equivalent:** JasperGold X-Prop App (`check_xprop`)
 
-**Notes:** Uses exact 2-copy self-composition (avoiding false mux X-pessimism).
+**Notes:** Uses exact 2-copy self-composition (avoiding false mux X-pessimism). By default `-cond` checks both that the qualifier is X-clean and that the target is X-clean whenever the qualifier holds.
 
 ```tcl
 check_xprop -init -targets {outputs} -prove
+check_xprop -init -to rd_data -cond rd_vld -prove -time_limit 10s
 check_xprop -report
 ```
 
@@ -1805,23 +1856,29 @@ report_overlay -json
 
 ### `set_lowering` (`common`)
 
-Toggle opt-in SystemVerilog lowering relaxations
+Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, async clock progress, and transparent async reset
 
 ```tcl
-set_lowering [skip_initial_checks|isunknown_is_false [on|off]]
+set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|strict_case_eq|async_progress|transparent_async_reset [on|off] | blast_max_bits [N|off]]
 ```
 
 | Option | Description |
 | --- | --- |
 | `skip_initial_checks` | Omit time-0 checks in `initial` blocks instead of rejecting them |
-| `isunknown_is_false` | Lower `$isunknown(x)` as constant `0` (2-state) instead of rejecting it |
+| `verify_initial_checks` | Verify immediate assertions/assumptions/covers in `initial` blocks at cycle 0 |
+| `isunknown_is_false` | Lower `$isunknown(x)` as constant `0` and `===`/`!==` against X/Z literals as `0`/`1` in 2-state instead of rejecting them |
+| `strict_case_eq` | Reject all 4-state `===`/`!==` comparisons instead of lowering known-operand comparisons (e.g. `disable iff (rst !== 1'b0)`) in 2-state |
+| `blast_max_bits <N\|off>` | Maximum total memory bits (`depth * width`) eligible for register blasting (default `8192`; `off` disables the bit budget) |
+| `async_progress <on\|off>` | Emit global tick-progress assumption for asynchronous clock groups (`on` by default) |
+| `transparent_async_reset <on\|off>` | Model asynchronous reset registers transparently (`q = ite(arst, reset_val, state)`) so async reset takes effect on the asserting cycle (`on` by default; `off` uses registered-only 1-cycle-delayed reset) |
 
-**Cross-flavor equivalent:** CLI: `informal lower --skip-initial-checks --isunknown-is-false`
+**Cross-flavor equivalent:** CLI: `informal lower --skip-initial-checks --isunknown-is-false --strict-case-eq`
 
-**Notes:** Both switches default to `off` (decision D13: never guess silently). Changing a switch invalidates elaboration so the next `elaborate` or `prove` re-lowers.
+**Notes:** Boolean relaxation switches default to `off`; `blast_max_bits` defaults to `8192`, `async_progress` defaults to `on`, and `transparent_async_reset` defaults to `on`. Changing `blast_max_bits`, `async_progress`, or `transparent_async_reset` keeps Tier-1 compilation warm and invalidates only Tier-2 lowering.
 
 ```tcl
-set_lowering isunknown_is_false on
+set_lowering blast_max_bits 8192
+set_lowering transparent_async_reset on
 ```
 
 ### `check_assumptions` (`common`)

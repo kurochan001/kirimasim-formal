@@ -31,7 +31,7 @@ use super::iso_ret_models::{build_pa_model, strip_top_prefix, CrossingBoundaryIn
 use super::pa_instrument::sanitize_sym;
 use crate::app_runner::{run_app_target, AppRunOpts};
 use crate::lp::{LpAutoFormalMeta, LpStatus, LpViolation};
-use crate::miter::{build_miter_btor2, parse_full_model, MiterSpec};
+use crate::miter::{build_miter_btor2, parse_full_model, GuardMode, MiterSpec};
 use crate::session::{Kind, Session, Status};
 
 fn is_waivable_crossing_rule(rule_id: &str) -> bool {
@@ -161,6 +161,7 @@ pub fn run_prove_waivers(
                 tied_uninit_states: HashSet::new(),
                 skip_steps,
                 guard_ref: None,
+                guard_mode: GuardMode::BothTrue,
                 target: (obs_ref, obs_w, short.clone()),
                 emit_trace_outputs: true,
             };

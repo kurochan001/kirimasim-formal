@@ -45,7 +45,9 @@
         "-D <DEFINE>",
         "--skip-initial-checks",
         "--isunknown-is-false",
-        "--x-zero"
+        "--strict-case-eq",
+        "--x-zero",
+        "--emit-svmeta <EMIT_SVMETA>"
       ],
       "name": "lower"
     },
@@ -62,7 +64,8 @@
         "--report-json <PATH>",
         "--junit <PATH>",
         "--fail-on-cex",
-        "--certificate <DIR>"
+        "--certificate <DIR>",
+        "-j, --jobs <N>"
       ],
       "name": "shell"
     },
@@ -398,7 +401,7 @@
       "description": "Initialize, measure, query, or clear formal coverage (`coi`, `branch`, `toggle`, `functional`).",
       "gui_only": false,
       "name": "check_cov",
-      "reply_schema": "informal.cov/1",
+      "reply_schema": "object",
       "title": "Formal COI observability and UNR dead-code coverage"
     },
     {
@@ -406,7 +409,7 @@
       "description": "Load a connectivity CSV map into the `Connectivity` task, prove its rules, list statuses, or clear it.",
       "gui_only": false,
       "name": "check_conn",
-      "reply_schema": "informal.conn/1",
+      "reply_schema": "object",
       "title": "Formal CSV connectivity verification"
     },
     {
@@ -414,7 +417,7 @@
       "description": "Initialize, prove, list, or clear 2-copy self-composition X-propagation checks across outputs, control muxes, memories, assertions, or explicit signals.",
       "gui_only": false,
       "name": "check_xprop",
-      "reply_schema": "informal.xprop/1",
+      "reply_schema": "object",
       "title": "Exact 2-copy formal X-propagation verification"
     },
     {
@@ -422,7 +425,7 @@
       "description": "Create, prove, list, or clear 2-safety non-interference rules proving secret `-from` signals never influence observable `-to` signals.",
       "gui_only": false,
       "name": "check_spv",
-      "reply_schema": "informal.spv/1",
+      "reply_schema": "object",
       "title": "2-safety formal security taint / non-interference verification"
     },
     {
@@ -430,7 +433,7 @@
       "description": "Configure, prove, list, or clear dual-design equivalence checks between a reference `spec` RTL and a refactored/pipelined `imp` RTL (`lec: false` for sequential SEC with optional `latency`, `lec: true` for combinational keypoint LEC).",
       "gui_only": false,
       "name": "check_sec",
-      "reply_schema": "informal.sec/1",
+      "reply_schema": "object",
       "title": "Dual-design formal sequential (SEC) and combinational (LEC) equivalence checking"
     },
     {
@@ -438,7 +441,7 @@
       "description": "Load an OpenTitan HJSON/JSON, CSV, or UVM RAL `.sv` (`uvm_reg_block`) register specification into task `CSR` and prove reset, read-back, `RW`/`RO`/`W1C`/`W1S`/`W0C`/`WO`/`RC` access, `regwen` lock, and address non-aliasing properties.",
       "gui_only": false,
       "name": "check_csr",
-      "reply_schema": "informal.csr/1",
+      "reply_schema": "object",
       "title": "Automated CSR / RAL formal register verification"
     },
     {
@@ -446,7 +449,7 @@
       "description": "Generate, prove, list, or clear formal bus protocol assertion/assumption/cover VIP suites in task `Protocol` for TileLink-UL (`tlul`), AMBA AXI4-Lite (`axi4lite`), or AMBA APB (`apb`).",
       "gui_only": false,
       "name": "check_protocol",
-      "reply_schema": "informal.protocol/1",
+      "reply_schema": "object",
       "title": "Formal bus protocol VIP SVA generator (`tlul`, `axi4lite`, `apb`)"
     },
     {
@@ -716,24 +719,44 @@
     },
     {
       "category": "environment_and_cache",
-      "equivalent": "CLI: `informal lower --skip-initial-checks --isunknown-is-false`",
-      "example": "set_lowering isunknown_is_false on",
+      "equivalent": "CLI: `informal lower --skip-initial-checks --isunknown-is-false --strict-case-eq`",
+      "example": "set_lowering blast_max_bits 8192\nset_lowering transparent_async_reset on",
       "flavor": "common",
       "ignored_options": [],
       "name": "set_lowering",
-      "notes": "Both switches default to `off` (decision D13: never guess silently). Changing a switch invalidates elaboration so the next `elaborate` or `prove` re-lowers.",
+      "notes": "Boolean relaxation switches default to `off`; `blast_max_bits` defaults to `8192`, `async_progress` defaults to `on`, and `transparent_async_reset` defaults to `on`. Changing `blast_max_bits`, `async_progress`, or `transparent_async_reset` keeps Tier-1 compilation warm and invalidates only Tier-2 lowering.",
       "options": [
         {
           "desc": "Omit time-0 checks in `initial` blocks instead of rejecting them",
           "flag": "skip_initial_checks"
         },
         {
-          "desc": "Lower `$isunknown(x)` as constant `0` (2-state) instead of rejecting it",
+          "desc": "Verify immediate assertions/assumptions/covers in `initial` blocks at cycle 0",
+          "flag": "verify_initial_checks"
+        },
+        {
+          "desc": "Lower `$isunknown(x)` as constant `0` and `===`/`!==` against X/Z literals as `0`/`1` in 2-state instead of rejecting them",
           "flag": "isunknown_is_false"
+        },
+        {
+          "desc": "Reject all 4-state `===`/`!==` comparisons instead of lowering known-operand comparisons (e.g. `disable iff (rst !== 1'b0)`) in 2-state",
+          "flag": "strict_case_eq"
+        },
+        {
+          "desc": "Maximum total memory bits (`depth * width`) eligible for register blasting (default `8192`; `off` disables the bit budget)",
+          "flag": "blast_max_bits <N|off>"
+        },
+        {
+          "desc": "Emit global tick-progress assumption for asynchronous clock groups (`on` by default)",
+          "flag": "async_progress <on|off>"
+        },
+        {
+          "desc": "Model asynchronous reset registers transparently (`q = ite(arst, reset_val, state)`) so async reset takes effect on the asserting cycle (`on` by default; `off` uses registered-only 1-cycle-delayed reset)",
+          "flag": "transparent_async_reset <on|off>"
         }
       ],
-      "summary": "Toggle opt-in SystemVerilog lowering relaxations",
-      "usage": "set_lowering [skip_initial_checks|isunknown_is_false [on|off]]"
+      "summary": "Toggle opt-in SystemVerilog lowering relaxations, memory blasting budget, async clock progress, and transparent async reset",
+      "usage": "set_lowering [skip_initial_checks|verify_initial_checks|isunknown_is_false|strict_case_eq|async_progress|transparent_async_reset [on|off] | blast_max_bits [N|off]]"
     },
     {
       "category": "environment_and_cache",
@@ -796,6 +819,52 @@
       "options": [],
       "summary": "Restrict the proof portfolio to named engines",
       "usage": "set_engines [engine_name ...]"
+    },
+    {
+      "category": "proving_and_engines",
+      "equivalent": "JG: `set_proofgrid_max_jobs` / CLI: `informal shell --jobs`",
+      "example": "set_prove_parallel 4",
+      "flavor": "common",
+      "ignored_options": [],
+      "name": "set_prove_parallel",
+      "notes": "Call with no arguments to query the current setting. Concurrent workers share one canonical-symbol LemmaHub, honour RSS backpressure under `set_prove_max_memory`, and preserve deterministic result ordering.",
+      "options": [
+        {
+          "desc": "Prove up to N independent properties concurrently under a shared CPU slot budget",
+          "flag": "N"
+        },
+        {
+          "desc": "Automatically bound concurrent properties to host CPU slots (default; caps liveness batches to 2)",
+          "flag": "auto"
+        },
+        {
+          "desc": "Alias for `1`: prove properties strictly sequentially",
+          "flag": "off"
+        }
+      ],
+      "summary": "Configure bounded concurrent multi-property proving within a task",
+      "usage": "set_prove_parallel [N|auto|off]"
+    },
+    {
+      "category": "proving_and_engines",
+      "equivalent": "CLI: `informal shell --mem-gb`",
+      "example": "set_prove_max_memory 4G\nset_prove_max_memory off",
+      "flavor": "common",
+      "ignored_options": [],
+      "name": "set_prove_max_memory",
+      "notes": "Call with no arguments to query the current budget. Above 65% usage, parallel multi-property dispatch applies RSS backpressure before launching new workers; above 80% usage, the portfolio sheds heavy engines by shed rank before stopping all engines.",
+      "options": [
+        {
+          "desc": "Soft memory budget with optional binary unit suffix (`4G`, `4096M`, `4GB`, `512MB`, `512K`, or plain bytes)",
+          "flag": "<size>"
+        },
+        {
+          "desc": "Disable the soft memory budget (`0`, `none`, or `unlimited`)",
+          "flag": "off"
+        }
+      ],
+      "summary": "Set a soft process-wide memory budget for in-process engines and parallel worker backpressure",
+      "usage": "set_prove_max_memory [size|off]"
     },
     {
       "category": "environment_and_cache",
@@ -980,21 +1049,21 @@
     {
       "category": "formal_apps",
       "equivalent": "JasperGold X-Prop App (`check_xprop`)",
-      "example": "check_xprop -init -targets {outputs} -prove\ncheck_xprop -report",
+      "example": "check_xprop -init -targets {outputs} -prove\ncheck_xprop -init -to rd_data -cond rd_vld -prove -time_limit 10s\ncheck_xprop -report",
       "flavor": "common",
       "ignored_options": [
         "-bg",
         "-silent"
       ],
       "name": "check_xprop",
-      "notes": "Uses exact 2-copy self-composition (avoiding false mux X-pessimism).",
+      "notes": "Uses exact 2-copy self-composition (avoiding false mux X-pessimism). By default `-cond` checks both that the qualifier is X-clean and that the target is X-clean whenever the qualifier holds.",
       "options": [
         {
-          "desc": "Generate X-propagation targets (`-targets {outputs|flops|all}`, `-x_source`)",
+          "desc": "Initialize X-propagation targets (`-targets {outputs|control|memories|assertions|all}`, `-x_source`, `-cond`, `-cond_known_only`)",
           "flag": "-init"
         },
         {
-          "desc": "Observation targets: `outputs`, `flops`, `all`, or explicit signal list",
+          "desc": "Observation targets: `outputs`, `control`, `memories`, `assertions`, `all`, or explicit signal list",
           "flag": "-targets <list>"
         },
         {
@@ -1002,8 +1071,16 @@
           "flag": "-x_source / -source <list>"
         },
         {
-          "desc": "Explicit target signals to check for X reachability",
+          "desc": "Explicit target signals to check for X reachability (combine with `-cond` for per-target qualification)",
           "flag": "-to <signals>"
+        },
+        {
+          "desc": "Valid/enable qualifier expression; enforces `!isunknown(cond) && (cond |-> !isunknown(target))` globally (`-init`) or per target (`-to <sig> -cond <expr>`)",
+          "flag": "-cond <expr>"
+        },
+        {
+          "desc": "Opt-in waiver for X on `-cond` itself: check target divergence only when `cond` is `1` in both miter copies",
+          "flag": "-cond_known_only"
         },
         {
           "desc": "Prove all generated X-propagation checks",
@@ -1022,7 +1099,7 @@
           "flag": "-task <T>"
         },
         {
-          "desc": "Per-property time limit",
+          "desc": "Per-target time limit (e.g. `10s`, `500ms`)",
           "flag": "-time_limit <dur>"
         },
         {
@@ -1031,7 +1108,7 @@
         }
       ],
       "summary": "Exact 2-copy self-composition Formal X-Propagation App",
-      "usage": "check_xprop (-init | -prove | -report | -list | -waiver | -clear) [options]"
+      "usage": "check_xprop (-init | -to <sig> | -prove | -report | -list | -waiver | -clear) [options]"
     },
     {
       "category": "formal_apps",
@@ -1497,24 +1574,32 @@
     },
     {
       "category": "debug_and_complexity",
-      "equivalent": "JasperGold `abstract -counter`",
-      "example": "abstract -counter timeout_cnt_q -threshold 1000",
+      "equivalent": "JasperGold `abstract -counter` / `abstract -memory`",
+      "example": "abstract -counter timeout_cnt_q -threshold 1000 -init_value 0",
       "flavor": "common",
       "ignored_options": [],
       "name": "abstract",
-      "notes": "Sound over-approximation: a proof under counter abstraction implies the concrete design holds; spurious CEXs can be refined.",
+      "notes": "Sound over-approximation: a proof under counter or memory abstraction implies the concrete design holds; spurious CEXs can be concretized or refined.",
       "options": [
         {
           "desc": "Counter register signal to abstract",
           "flag": "-counter <sig>"
         },
         {
-          "desc": "Fast-forward jump threshold (`K - 1`)",
+          "desc": "Fast-forward jump threshold (`K - 1` for up-counters, `K + 1` for down-counters)",
           "flag": "-threshold <K>"
         },
         {
-          "desc": "Optional initial/reset value hint",
+          "desc": "Optional starting/reset value scoping the sound jump range",
           "flag": "-init_value <V>"
+        },
+        {
+          "desc": "Memory array state signal to abstract",
+          "flag": "-memory <sig>"
+        },
+        {
+          "desc": "Number of tracked address slots (`0` = pure free-read datapath abstraction, default `1`)",
+          "flag": "-slots <K>"
         },
         {
           "desc": "Apply abstraction to a specific task",
@@ -1529,8 +1614,8 @@
           "flag": "-clear"
         }
       ],
-      "summary": "Apply sound over-approximate counter jump abstractions to accelerate deep proofs",
-      "usage": "abstract -counter <sig> [-threshold K] [-init_value V] [-task T] | abstract -list | abstract -clear"
+      "summary": "Apply sound over-approximate counter-jump or memory abstractions to accelerate deep proofs",
+      "usage": "abstract -counter <sig> [-threshold K] [-init_value V] [-task T] | abstract -memory <sig> [-slots K] | abstract -list | abstract -clear"
     },
     {
       "category": "debug_and_complexity",
@@ -1956,6 +2041,10 @@
           "flag": "-bbox_a <words>"
         },
         {
+          "desc": "Auto-blackbox unpacked arrays/memories at or above `<bits>` total bits (`depth * width`)",
+          "flag": "-bbox_a_bits <bits>"
+        },
+        {
           "desc": "Disable automatic complexity black-boxing",
           "flag": "-disable_auto_bbox"
         },
@@ -1969,7 +2058,7 @@
         }
       ],
       "summary": "Elaborate the analyzed SystemVerilog design with `svlang`",
-      "usage": "elaborate [-top M] [-parameter P V] [-bbox_m {M ...}] [-bbox_i {inst ...}] [-bbox_mul W] [-bbox_a N] [-disable_auto_bbox] [-no_preconditions] [-create_related_covers {precondition witness}]"
+      "usage": "elaborate [-top M] [-parameter P V] [-bbox_m {M ...}] [-bbox_i {inst ...}] [-bbox_mul W] [-bbox_a N] [-bbox_a_bits B] [-disable_auto_bbox] [-no_preconditions] [-create_related_covers {precondition witness}]"
     },
     {
       "category": "design_setup",
@@ -1989,11 +2078,15 @@
           "flag": "-phase <P>"
         },
         {
+          "desc": "Declare an asynchronous CDC clock group driven by an independent free tick input",
+          "flag": "-async / -free"
+        },
+        {
           "desc": "Accepted for compatibility (both edges handled by netlist)",
           "flag": "-both_edges"
         },
         {
-          "desc": "Clear declared clocks",
+          "desc": "Clear declared clocks and asynchronous clock groups",
           "flag": "-clear"
         },
         {
@@ -2006,7 +2099,7 @@
         }
       ],
       "summary": "Declare primary or derived design clocks (or forward Tcl's built-in `clock`)",
-      "usage": "clock <sig> [-factor N] [-phase P] [-both_edges] | clock -clear | clock -none | clock -infer"
+      "usage": "clock <sig> [-factor N] [-phase P] [-both_edges] | clock -async <sig ...> | clock -clear | clock -none | clock -infer"
     },
     {
       "category": "design_setup",
@@ -2026,16 +2119,16 @@
           "flag": "-none"
         },
         {
-          "desc": "Report reset structure without changing the session reset",
-          "flag": "-analyze_only"
+          "desc": "Initial value for non-resettable registers (`x` unconstrained by default, `0` zero-init, `1` one-init)",
+          "flag": "-non_resettable_regs <0|1|x>"
         },
         {
-          "desc": "List registers without reset drivers",
-          "flag": "-non_resettable_regs"
+          "desc": "Report reset structure without changing the session reset",
+          "flag": "-analyze_only"
         }
       ],
       "summary": "Declare the formal reset condition held in cycle 0 and released thereafter",
-      "usage": "reset -expression {<expr>} | reset <expr> | reset -none | reset -analyze_only"
+      "usage": "reset -expression {<expr>} [-non_resettable_regs 0|1|x] | reset <expr> | reset -none | reset -non_resettable_regs 0|1|x"
     },
     {
       "category": "properties_and_tasks",
@@ -2855,7 +2948,7 @@
       "notes": "",
       "options": [
         {
-          "desc": "Clock period (used for relative clock ratios)",
+          "desc": "Positive clock period (normalized into exact relative integer clock factors across declared clocks)",
           "flag": "-period <N>"
         },
         {
@@ -3210,5 +3303,5 @@
       "usage": "report_overlay [-json]"
     }
   ],
-  "version": "0.1.0"
+  "version": "0.3.1"
 }

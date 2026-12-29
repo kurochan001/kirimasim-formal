@@ -11,8 +11,12 @@ import { create } from "zustand";
 import type { PropProgress, ProveProgress } from "../backend";
 import type { TraceAnnotation } from "../traceBin";
 
-export type LayoutPreset = "triage" | "cex-debug" | "signoff" | "split";
+/** Named multi-pane workbench dock preset. */
+export type LayoutPreset = "triage" | "cex-debug" | "signoff" | "split" | "engines" | "certs";
+/** High-level workbench focus mode synchronized with [`LayoutPreset`]. */
+export type FocusMode = "triage" | "apps" | "engines" | "certs";
 
+/** One step in a synchronized CEX or AI-guided walkthrough across trace and source. */
 export interface WalkthroughStep {
   label: string;
   note: string;
@@ -24,24 +28,28 @@ export interface WalkthroughStep {
   last_line?: number;
 }
 
+/** Active walkthrough progress state. */
 export interface WalkthroughState {
   title: string;
   steps: WalkthroughStep[];
   step: number;
 }
 
+/** Pinned `@context` chip attached from UI views to Ask mode or MCP host context. */
 export interface FocusChip {
   id: string;
   label: string;
   detail: string;
 }
 
+/** Recently opened Tcl script or design entry persisted in `localStorage`. */
 export interface RecentSession {
   path: string;
   label: string;
   at: number;
 }
 
+/** Deterministic SVG snapshot captured for `gui_capture_view`. */
 export interface GuiCaptureSnapshot {
   target: "trace" | "schematic" | "window";
   format: "svg";
@@ -54,9 +62,11 @@ interface WorkbenchStore {
   progressByProp: Record<string, PropProgress>;
   setProveProgress: (p: ProveProgress | null) => void;
 
-  // Workspace layout & pop-out
+  // Workspace layout & Focus Modes
   layoutPreset: LayoutPreset;
   setLayoutPreset: (preset: LayoutPreset) => void;
+  focusMode: FocusMode;
+  setFocusMode: (mode: FocusMode) => void;
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
 
@@ -100,6 +110,27 @@ interface WorkbenchStore {
 }
 
 const RECENT_KEY = "informal-recent";
+const FOCUS_MODE_KEY = "informal-focus-mode";
+
+function loadFocusMode(): FocusMode {
+  try {
+    if (typeof localStorage === "undefined" || typeof localStorage.getItem !== "function") return "triage";
+    const raw = localStorage.getItem(FOCUS_MODE_KEY);
+    if (raw === "triage" || raw === "apps" || raw === "engines" || raw === "certs") return raw;
+    return "triage";
+  } catch {
+    return "triage";
+  }
+}
+
+function saveFocusMode(mode: FocusMode): void {
+  try {
+    if (typeof localStorage === "undefined" || typeof localStorage.setItem !== "function") return;
+    localStorage.setItem(FOCUS_MODE_KEY, mode);
+  } catch {
+    // Ignored in sandboxed MCP App iframes or --no-webstorage test runners.
+  }
+}
 
 function loadRecent(): RecentSession[] {
   try {
@@ -131,6 +162,7 @@ const syncChannel: BroadcastChannel | null = (() => {
   }
 })();
 
+/** Zustand store holding fine-grained live progress, trace values, layout presets, and AI co-pilot state. */
 export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   progressByProp: {},
   setProveProgress: (p) => {
@@ -162,7 +194,31 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   },
 
   layoutPreset: "triage",
-  setLayoutPreset: (layoutPreset) => set({ layoutPreset }),
+  setLayoutPreset: (layoutPreset) => {
+    const focusMode: FocusMode =
+      layoutPreset === "signoff"
+        ? "apps"
+        : layoutPreset === "engines"
+          ? "engines"
+          : layoutPreset === "certs"
+            ? "certs"
+            : "triage";
+    saveFocusMode(focusMode);
+    set({ layoutPreset, focusMode });
+  },
+  focusMode: loadFocusMode(),
+  setFocusMode: (focusMode) => {
+    saveFocusMode(focusMode);
+    const layoutPreset: LayoutPreset =
+      focusMode === "apps"
+        ? "signoff"
+        : focusMode === "engines"
+          ? "engines"
+          : focusMode === "certs"
+            ? "certs"
+            : "triage";
+    set({ focusMode, layoutPreset });
+  },
   commandPaletteOpen: false,
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 

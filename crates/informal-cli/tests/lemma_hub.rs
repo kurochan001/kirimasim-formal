@@ -126,7 +126,7 @@ fn capabilities_advertise_lemma_sharing_accurately() {
             | "informal-gla"
             | "informal-ic3-inn"
             | "informal-imc" => (true, true),
-            "informal-kind" => (false, true),
+            "informal-kind" | "informal-klive" | "informal-rlive" => (false, true),
             "informal-bcar" | "informal-bdd" => (true, false),
             _ => (false, false),
         }
@@ -242,6 +242,7 @@ fn adversarial_false_lemmas_are_rejected_by_every_importing_engine() {
     let poison_hub = |dhash: u64, phash: u64| -> Arc<LemmaHub> {
         let hub = Arc::new(LemmaHub::new());
         let adv = hub.next_publisher_id();
+        let sym = |b: u32| informal_engine::LatchKey::symbol("cnt", b);
         // Inject FALSE standing clauses:
         // - `!(cnt == 0)` (blocks Init: clause `b0 \/ b1 \/ b2 \/ b3`)
         // - `!(cnt == 7)` (blocks reachable bad state 7: `!b0 \/ !b1 \/ !b2 \/ b3`)
@@ -252,7 +253,12 @@ fn adversarial_false_lemmas_are_rejected_by_every_importing_engine() {
                 design_hash: dhash,
                 property_hash: phash,
                 scope: LemmaScope::Standing,
-                clause: vec![(0, false), (1, false), (2, false), (3, false)],
+                clause: vec![
+                    (sym(0), false),
+                    (sym(1), false),
+                    (sym(2), false),
+                    (sym(3), false),
+                ],
                 source: "adversary".into(),
                 publisher_id: adv,
             },
@@ -260,7 +266,12 @@ fn adversarial_false_lemmas_are_rejected_by_every_importing_engine() {
                 design_hash: dhash,
                 property_hash: phash,
                 scope: LemmaScope::Standing,
-                clause: vec![(0, true), (1, true), (2, true), (3, false)],
+                clause: vec![
+                    (sym(0), true),
+                    (sym(1), true),
+                    (sym(2), true),
+                    (sym(3), false),
+                ],
                 source: "adversary".into(),
                 publisher_id: adv,
             },
@@ -268,7 +279,12 @@ fn adversarial_false_lemmas_are_rejected_by_every_importing_engine() {
                 design_hash: dhash,
                 property_hash: phash,
                 scope: LemmaScope::Standing,
-                clause: vec![(0, true), (1, true), (2, false), (3, false)],
+                clause: vec![
+                    (sym(0), true),
+                    (sym(1), true),
+                    (sym(2), false),
+                    (sym(3), false),
+                ],
                 source: "adversary".into(),
                 publisher_id: adv,
             },
@@ -279,7 +295,12 @@ fn adversarial_false_lemmas_are_rejected_by_every_importing_engine() {
                     level: 10,
                     folded: None,
                 },
-                clause: vec![(0, false), (1, false), (2, false), (3, false)],
+                clause: vec![
+                    (sym(0), false),
+                    (sym(1), false),
+                    (sym(2), false),
+                    (sym(3), false),
+                ],
                 source: "adversary".into(),
                 publisher_id: adv,
             },
@@ -292,7 +313,12 @@ fn adversarial_false_lemmas_are_rejected_by_every_importing_engine() {
                     level: 10,
                     folded: None,
                 },
-                clause: vec![(0, true), (1, false), (2, false), (3, false)],
+                clause: vec![
+                    (sym(0), true),
+                    (sym(1), false),
+                    (sym(2), false),
+                    (sym(3), false),
+                ],
                 source: "adversary".into(),
                 publisher_id: adv,
             },

@@ -1,0 +1,14 @@
+[package]
+name = "informal-polysec"
+description = "PolySEC: computer-algebra (Groebner-basis / Z_{2^w} & GF(2)) datapath SEC engine (RFC-008b)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+informal-aig.workspace = true
+informal-engine.workspace = true
+informal-ir.workspace = true
+serde.workspace = true

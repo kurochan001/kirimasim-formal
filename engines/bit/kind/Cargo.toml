@@ -1,0 +1,12 @@
+[package]
+name = "informal-kind"
+description = "k-Induction (kind) and IC3-strengthened k-induction (kind-inv) bit-level engines (RFC-000)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+informal-bmc.workspace = true
+informal-engine.workspace = true
+informal-sat.workspace = true

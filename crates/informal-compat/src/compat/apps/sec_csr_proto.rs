@@ -1,3 +1,17 @@
+//! Sequential/Combinational Equivalence (`check_sec`), Compositional
+//! Assume-Guarantee (`check_ag`), CSR/RAL Verification (`check_csr`), and
+//! Bus Protocol VIP (`check_protocol`) Tcl command implementations.
+//!
+//! # Invariants
+//!
+//! - `check_sec` supports both interactive spec-vs-imp equivalence flows and
+//!   two-tier (`LEC -> SEC`) batched mutant verification manifests with
+//!   explicit file-overwrite guards (`-force`).
+//! - `check_ag` rejects zero-delay combinational assume-guarantee cycles
+//!   before discharging per-block obligations.
+//! - `check_csr` and `check_protocol` isolate generated properties in their
+//!   respective tasks and validate port mappings against the elaborated top.
+
 use super::super::props::prove_and_report;
 use super::super::{expand_env, Args};
 use crate::session::{parse_duration, Kind, Session};
@@ -586,12 +600,18 @@ pub(in crate::compat) fn check_ag(s: &mut Session, a: &[String]) -> Result<Value
         s.ag = crate::ag::AgState::default();
         return Ok(().into());
     }
+    let mut env_added = false;
     for env_a in a.all("-env_assume") {
         for tok in env_a[0].split([',', ' ']).filter(|t| !t.is_empty()) {
+            env_added = true;
             if !s.ag.env_assumes.iter().any(|x| x == tok) {
                 s.ag.env_assumes.push(tok.to_string());
             }
         }
+    }
+    if env_added && !a.flag("-add") && !a.flag("-check") && !a.flag("-prove") && !a.flag("-report")
+    {
+        return Ok(Value::List(s.ag.env_assumes.clone()));
     }
     if a.flag("-add") {
         let name = a
@@ -624,6 +644,8 @@ pub(in crate::compat) fn check_ag(s: &mut Session, a: &[String]) -> Result<Value
             guarantees: split_list("-guarantees"),
             registered_outputs: !a.flag("-combinational"),
             status: crate::ag::AgBlockStatus::Unprocessed,
+            certified_props: 0,
+            traces: Vec::new(),
         };
         s.ag.blocks.retain(|b| b.name != name);
         s.ag.blocks.push(blk);

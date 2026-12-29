@@ -5,49 +5,77 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Byte- and line/column-addressed source range inside a single file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceSpan {
+    /// Path of the source file containing this span.
     pub file: String,
+    /// 1-based starting line number.
     pub start_line: u32,
+    /// 1-based starting column number (in bytes).
     pub start_column: u32,
+    /// 1-based ending line number.
     pub end_line: u32,
+    /// 1-based ending column number (in bytes).
     pub end_column: u32,
+    /// 0-based UTF-8 byte offset of the span start.
     pub start_offset: u32,
+    /// 0-based UTF-8 byte offset of the span end.
     pub end_offset: u32,
 }
 
+/// Single actual argument passed to a preprocessor macro invocation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MacroArgInfo {
+    /// Normalized text of the macro argument.
     pub text: String,
+    /// 1-based line number where the argument starts.
     pub line: u32,
+    /// 1-based column number where the argument starts.
     pub column: u32,
 }
 
+/// Top-level preprocessor macro call site responsible for an expanded RTL item.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MacroCallSite {
+    /// Invoked macro identifier (without leading backtick).
     pub macro_name: String,
+    /// Path of the source file containing the macro invocation.
     pub file: String,
+    /// 1-based line number of the invocation.
     pub line: u32,
+    /// 1-based column number of the invocation.
     pub column: u32,
+    /// Full source span covering the invocation and its argument list.
     pub span: SourceSpan,
+    /// Collapsed single-line invocation text when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_text: Option<String>,
+    /// Parsed positional macro arguments at the call site.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<MacroArgInfo>,
 }
 
+/// Compiler error or warning emitted during SystemVerilog parsing or elaboration.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Diagnostic {
+    /// Severity string: `"error"` or `"warning"`.
     pub severity: String,
+    /// Human-readable diagnostic message.
     pub message: String,
+    /// Source file path, if associated with a location.
     #[serde(default)]
     pub file: Option<String>,
+    /// 1-based line number, if associated with a location.
     #[serde(default)]
     pub line: Option<u32>,
+    /// 1-based column number, if associated with a location.
     #[serde(default)]
     pub column: Option<u32>,
+    /// Full source span when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<SourceSpan>,
+    /// Originating macro call site when the diagnostic points into a macro expansion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macro_call: Option<MacroCallSite>,
 }
@@ -67,15 +95,21 @@ impl std::fmt::Display for Diagnostic {
     }
 }
 
+/// Elaborated module or interface instance in a [`Design`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Instance {
+    /// Dot-separated hierarchical instance path (e.g. `top.u_core`).
     pub path: String,
+    /// Name of the instantiated module or interface definition.
     pub module: String,
 }
 
+/// Elaborated signal, port, parameter, or enum constant in a [`Design`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Signal {
+    /// Dot-separated full hierarchical signal path.
     pub path: String,
+    /// Packed bit width (`0` for unsized/non-integral symbols).
     pub width: u64,
     /// Parameters and enum values.
     #[serde(default)]
@@ -90,10 +124,12 @@ pub struct Scope {
     pub path: String,
     /// Instance name (the last part of the path; the module name for a top).
     pub name: String,
+    /// Module or interface definition name instantiated by this scope.
     pub module: String,
     /// Ports first (declaration order), then variables, nets and
     /// parameters as declared.
     pub signals: Vec<ScopeSignal>,
+    /// Direct child module instances below this scope.
     pub children: Vec<Scope>,
 }
 
@@ -102,6 +138,7 @@ pub struct Scope {
 pub struct ScopeSignal {
     /// Name relative to the scope (`g[0].x` inside a generate block).
     pub name: String,
+    /// Packed bit width of the signal.
     pub width: u64,
     /// `port`, `variable`, `net` or `parameter`.
     pub kind: String,
@@ -124,12 +161,17 @@ impl Scope {
 /// What the front end found in a design.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Design {
+    /// `true` iff compilation and elaboration succeeded without error diagnostics.
     pub ok: bool,
+    /// All error and warning diagnostics produced during elaboration.
     pub diagnostics: Vec<Diagnostic>,
+    /// Top-level module instance names selected or inferred during elaboration.
     #[serde(default)]
     pub tops: Vec<String>,
+    /// Flat list of all elaborated module and non-root interface instances.
     #[serde(default)]
     pub instances: Vec<Instance>,
+    /// Flat list of all elaborated signals, ports, parameters, and enum constants.
     #[serde(default)]
     pub signals: Vec<Signal>,
     /// The instance tree with each scope's ports and signals (the app's
@@ -162,20 +204,25 @@ pub struct Design {
 /// counted on svlang's netlist, none estimated.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesignStats {
-    /// Instances, the top one included, and the distinct modules they are of.
+    /// Total elaborated instances (including the top module).
     pub instances: usize,
+    /// Count of distinct module definitions instantiated in the design.
     pub modules: usize,
-    /// Primary inputs and outputs of the top module (an aggregate port is
-    /// counted per member), with their bits.
+    /// Primary input count of the top module (aggregate ports counted per member).
     pub inputs: usize,
+    /// Total primary input bit width.
     pub input_bits: u64,
+    /// Primary output count of the top module (aggregate ports counted per member).
     pub outputs: usize,
+    /// Total primary output bit width.
     pub output_bits: u64,
-    /// Registers written on a clock edge, and their bits.
+    /// Edge-triggered register (flip-flop) count.
     pub flops: usize,
+    /// Total bit width across all flip-flops.
     pub flop_bits: u64,
-    /// Level-sensitive latches, and their bits.
+    /// Level-sensitive latch count.
     pub latches: usize,
+    /// Total bit width across all latches.
     pub latch_bits: u64,
     /// Unpacked arrays kept as memories, as declared.
     pub memories: Vec<MemoryInfo>,
@@ -188,15 +235,21 @@ pub struct DesignStats {
     pub undriven: usize,
 }
 
+/// Summary of an unpacked array lowered as a memory in [`DesignStats`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MemoryInfo {
+    /// Hierarchical name of the memory array.
     pub name: String,
+    /// Number of addressable words (depth).
     pub words: u64,
+    /// Bit width of each word.
     pub width: u32,
 }
 
+/// Summary of a clock signal driving sequential state in [`DesignStats`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ClockInfo {
+    /// Hierarchical name of the clock signal.
     pub signal: String,
     /// `posedge` and/or `negedge`.
     pub edges: Vec<String>,
@@ -204,14 +257,19 @@ pub struct ClockInfo {
     pub registers: usize,
 }
 
+/// Summary of an asynchronous reset signal in [`DesignStats`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ResetInfo {
+    /// Hierarchical name of the asynchronous reset signal.
     pub signal: String,
+    /// `true` for active-high reset; `false` for active-low reset.
     pub active_high: bool,
+    /// Number of registers controlled by this asynchronous reset.
     pub registers: usize,
 }
 
 impl Design {
+    /// Iterates over all diagnostics with `"error"` severity.
     pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
         self.diagnostics.iter().filter(|d| d.severity == "error")
     }
@@ -370,16 +428,66 @@ impl Design {
     }
 }
 
+/// Initial value policy for non-resettable / uninitialized registers
+/// (`reset -non_resettable_regs 0|1|x`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NonResettableRegs {
+    /// Leave non-resettable registers unconstrained (`Init::Free`, formal default).
+    #[default]
+    X,
+    /// Initialize non-resettable registers and unknown initializer bits to `0`.
+    Zero,
+    /// Initialize non-resettable registers and unknown initializer bits to `1`.
+    One,
+}
+
+impl NonResettableRegs {
+    /// Parses a `reset -non_resettable_regs` value (`0`, `1`, or `x`).
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "0" => Ok(Self::Zero),
+            "1" => Ok(Self::One),
+            "x" | "X" => Ok(Self::X),
+            other => Err(format!(
+                "reset -non_resettable_regs: expected `0`, `1`, or `x` (got `{other}`)"
+            )),
+        }
+    }
+
+    /// Returns the canonical flag value string (`"0"`, `"1"`, or `"x"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Zero => "0",
+            Self::One => "1",
+        }
+    }
+
+    /// Returns `true` when this is the default unconstrained (`X`) policy.
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::X)
+    }
+}
+
 /// What to compile, and for a model how.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Request {
+    /// Ordered list of SystemVerilog source files to compile.
     pub files: Vec<PathBuf>,
+    /// Preprocessor macro definitions `(name, optional_value)`.
     pub defines: Vec<(String, Option<String>)>,
+    /// Preprocessor `` `include `` search directories.
     pub incdirs: Vec<PathBuf>,
+    /// Library search directories (`-y`).
     pub library_dirs: Vec<PathBuf>,
+    /// Library source files (`-v`).
     pub library_files: Vec<PathBuf>,
+    /// Library filename extensions for `-y` lookups (`+libext+`).
     pub library_exts: Vec<String>,
+    /// Explicit top-level module name, or `None` to infer a unique top.
     pub top: Option<String>,
+    /// Top-level parameter overrides `(name, value_expr)`.
     pub params: Vec<(String, String)>,
     /// Model only: append the named-output section for traces (see
     /// [`TRACE_MARKER`]).
@@ -388,10 +496,11 @@ pub struct Request {
     /// the top module (`top.u_core.sig`). Each named signal is cut from its
     /// drivers and is a free value on every step.
     pub cut_points: Vec<String>,
-    /// Model only: black boxes, by module name and by instance path from
-    /// the top module (`top.u_core.u_mem`). A boxed instance keeps its
-    /// ports; nothing inside it is lowered and its outputs are free.
+    /// Model only: black boxes by module definition name. A boxed instance
+    /// keeps its ports; nothing inside it is lowered and its outputs are free.
     pub black_box_modules: Vec<String>,
+    /// Model only: black boxes by full hierarchical instance path from the
+    /// top module (`top.u_core.u_mem`).
     pub black_box_instances: Vec<String>,
     /// Model only: write each cover as a `bad` line that is reached when
     /// the cover is hit. The session does, and tells covers from assertions
@@ -415,6 +524,10 @@ pub struct Request {
     /// drives the clocks. Attempts of a property that start in reset are
     /// not checked.
     pub reset: Option<String>,
+    /// Model only: initial value policy for non-resettable / uninitialized
+    /// registers (`reset -non_resettable_regs 0|1|x`). Defaults to `X`
+    /// (unconstrained `Init::Free`).
+    pub non_resettable_regs: NonResettableRegs,
     /// Model only: the reset's length for a model that drives the clocks
     /// (a design on both clock edges, several clocks or computed clocks).
     pub tick: TickReset,
@@ -427,11 +540,17 @@ pub struct Request {
     /// blocks at cycle 0 (`set_lowering verify_initial_checks on`) by gating
     /// them with a time-0 one-shot state (`init=1, next=0`).
     pub verify_initial_checks: bool,
-    /// Lower `$isunknown(x)` as 0, since the model has no unknown value;
-    /// it is otherwise not supported. A check such as `assert
-    /// (!$isunknown(x))` then always holds and says nothing about the
-    /// design. Off unless the user asks.
+    /// Lower `$isunknown(x)` as 0 everywhere (including RTL datapath), since
+    /// the model has no unknown value; off unless the user asks.
     pub isunknown_is_false: bool,
+    /// When `true` (`set_lowering strict_isunknown on`), reject all 4-state
+    /// `$isunknown(x)` calls in 2-state formal models, including those inside
+    /// SVA assertions, assumptions, and covers.
+    pub strict_isunknown: bool,
+    /// When `true` (`set_lowering strict_case_eq on`), reject all 4-state
+    /// `===`/`!==` comparisons instead of lowering known-operand comparisons
+    /// (such as `disable iff (rst !== 1'b0)`) to 2-state `eq`/`neq`.
+    pub strict_case_eq: bool,
     /// Model only: lower X and Z constant bits (`'x`, out-of-range array
     /// reads) as 0 instead of fresh free `<prefix>_x_<n>` inputs, matching
     /// synthesis refinement (e.g. CIRCT) and Verilator `--x-assign 0`.
@@ -452,6 +571,28 @@ pub struct Request {
     pub bbox_mul_width: Option<u32>,
     /// Model only: box memories with `>= N` words (`elaborate -bbox_a N`).
     pub bbox_array_words: Option<usize>,
+    /// Model only: box memories with `>= N` total bits (`elaborate -bbox_a_bits N`).
+    pub bbox_array_bits: Option<usize>,
+    /// Model only: maximum total bit budget (`depth * width`) for blasting
+    /// memories into per-word registers (`None` = word-count limit only).
+    /// Defaults to `Some(crate::BLAST_MAX_BITS)`.
+    pub blast_max_bits: Option<usize>,
+    /// Model only: memory names/patterns excluded from register blasting so
+    /// they remain `Sort::Array` (used automatically by `abstract -memory`).
+    pub blast_exclude: Vec<String>,
+    /// Model only: asynchronous clock groups (`clock -async`, SDC
+    /// `set_clock_groups -asynchronous`), each group driven by an independent
+    /// free 1-bit tick input (`FreeAsync` mode).
+    pub async_clock_groups: Vec<Vec<String>>,
+    /// Model only: when `true` (default) and `async_clock_groups` is non-empty,
+    /// emit the `async_progress` fairness/progress constraint unless disabled
+    /// or overridden by latch/unclocked-check semantics.
+    pub async_progress: bool,
+    /// Model only: when `true` (default), model asynchronous reset registers
+    /// transparently (`q = ite(arst, reset_val, state)` with backing state
+    /// `<name>$arst`) so reset takes effect immediately on the asserting cycle;
+    /// when `false`, async reset takes effect only on the next clock edge.
+    pub transparent_async_reset: bool,
     /// Model only: synthesize branch true/false covers (`check_cov`).
     pub branch_covers: bool,
     /// Model only: synthesize register rise/fall toggle covers (`check_cov`).
@@ -460,6 +601,68 @@ pub struct Request {
     pub tristate_contention_checks: bool,
     /// Model only: synthesize non-pulled internal tri-state bus floating assertions.
     pub tristate_floating_checks: bool,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            defines: Vec::new(),
+            incdirs: Vec::new(),
+            library_dirs: Vec::new(),
+            library_files: Vec::new(),
+            library_exts: Vec::new(),
+            top: None,
+            params: Vec::new(),
+            trace_outputs: false,
+            cut_points: Vec::new(),
+            black_box_modules: Vec::new(),
+            black_box_instances: Vec::new(),
+            cover_targets: false,
+            clocks: Vec::new(),
+            properties: Vec::new(),
+            reset: None,
+            non_resettable_regs: NonResettableRegs::default(),
+            tick: TickReset::default(),
+            skip_initial_checks: false,
+            verify_initial_checks: false,
+            isunknown_is_false: false,
+            strict_isunknown: false,
+            strict_case_eq: false,
+            x_is_zero: false,
+            precondition_covers: false,
+            witness_covers: false,
+            bbox_mul_width: None,
+            bbox_array_words: None,
+            bbox_array_bits: None,
+            blast_max_bits: Some(crate::BLAST_MAX_BITS),
+            blast_exclude: Vec::new(),
+            async_clock_groups: Vec::new(),
+            async_progress: true,
+            transparent_async_reset: true,
+            branch_covers: false,
+            toggle_covers: false,
+            tristate_contention_checks: false,
+            tristate_floating_checks: false,
+        }
+    }
+}
+
+impl Request {
+    /// Effective `$isunknown(...)` lowering mode for 2-state formal models:
+    /// - `strict_isunknown == true` -> [`svlang::netlist::IsUnknownMode::Reject`]
+    /// - `isunknown_is_false == true` -> [`svlang::netlist::IsUnknownMode::AlwaysFalse`]
+    /// - default -> [`svlang::netlist::IsUnknownMode::SvaTwoStateKnown`]
+    #[must_use]
+    pub const fn isunknown_mode(&self) -> svlang::netlist::IsUnknownMode {
+        if self.strict_isunknown {
+            svlang::netlist::IsUnknownMode::Reject
+        } else if self.isunknown_is_false {
+            svlang::netlist::IsUnknownMode::AlwaysFalse
+        } else {
+            svlang::netlist::IsUnknownMode::SvaTwoStateKnown
+        }
+    }
 }
 
 /// How long the reset lasts in a model that drives the clocks, where one
@@ -494,24 +697,37 @@ pub struct RtlProperty {
     /// property given by command that names an unknown signal, say).
     #[serde(default)]
     pub error: Option<String>,
-    /// A liveness property (`req |-> s_eventually gnt`): its target in the
-    /// model is a `justice` line, not a `bad`.
+    /// A liveness property (`req |-> s_eventually gnt`, `s_until`, `s_eventually [m:n]`,
+    /// `strong(seq)`): has a `justice` target line in the model.
     #[serde(default)]
     pub liveness: bool,
+    /// `true` when the property carries a safety check (`bad` or `constraint` line
+    /// in the model). For dual-obligation properties (`s_until`, `s_eventually [m:n]`,
+    /// `strong(seq)`), both `safety` and `liveness` are `true`.
+    #[serde(default)]
+    pub safety: bool,
+    /// `true` when the RTL concurrent property has an enclosing procedural enabling
+    /// condition (`if`/`case` inside an `always` block, IEEE 1800-2023 §16.14.6).
+    #[serde(default)]
+    pub has_proc_enable: bool,
     /// The property as written in the RTL: what stands between the
     /// parentheses of `assert property ( ... )`, on one line. `None` when
     /// it cannot be read from the source (code from a macro, say).
     #[serde(default)]
     pub text: Option<String>,
+    /// Source file where the RTL property is declared, if available.
     pub file: Option<String>,
+    /// 1-based line number where the RTL property is declared, if available.
     pub line: Option<u32>,
+    /// Statement source span in `file`, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<SourceSpan>,
+    /// Originating macro call site if the property was expanded from a macro.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macro_call: Option<MacroCallSite>,
 }
 
-/// The comment line that starts [`lower`]'s trace section: `output` lines
+/// The comment line that starts [`crate::lower`]'s trace section: `output` lines
 /// naming the combinational nets. Text before it is exactly the model
 /// without [`Request::trace_outputs`], which is what engines get.
 pub const TRACE_MARKER: &str = "; informal-trace-outputs";
@@ -524,15 +740,53 @@ pub fn split_trace(btor2: &str) -> (&str, &str) {
     }
 }
 
+/// One emitted Btor2 node representing an X source or symbolic constant state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Btor2XSource {
+    /// Emitted Btor2 node ID (`1`-based).
+    pub node: u32,
+    /// Exact emitted Btor2 symbol name.
+    pub symbol: String,
+    /// Bit width of the Btor2 node.
+    pub width: u32,
+}
+
+/// Structured manifest of X sources emitted into [`Lowered::btor2`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Btor2XSources {
+    /// Uninitialized Btor2 `state` nodes (registers and latches with no known `init`).
+    #[serde(default)]
+    pub uninit_states: Vec<Btor2XSource>,
+    /// Free Btor2 `input` nodes synthesized for `x`/`z` bits in constants (`<prefix>_x_<n>`).
+    #[serde(default)]
+    pub x_const_inputs: Vec<Btor2XSource>,
+    /// Free Btor2 `input` nodes synthesized for plain undriven slices (`<sig>_undriven`).
+    #[serde(default)]
+    pub undriven_inputs: Vec<Btor2XSource>,
+}
+
+impl Btor2XSources {
+    /// Returns `true` when there are no uninitialized states, X-constant inputs,
+    /// or plain undriven inputs.
+    pub fn is_empty(&self) -> bool {
+        self.uninit_states.is_empty()
+            && self.x_const_inputs.is_empty()
+            && self.undriven_inputs.is_empty()
+    }
+}
+
 /// A design lowered to Btor2.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Lowered {
     /// When false, `errors` says why: a compile error, or a construct the
     /// front end does not model (never a guess, decision D13).
     pub ok: bool,
+    /// Fatal compilation or lowering errors explaining why `ok` is `false`.
     pub errors: Vec<String>,
+    /// Non-fatal informational notes emitted during lowering and property compilation.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Serialized Btor2 model text (optionally followed by [`TRACE_MARKER`] outputs).
     #[serde(default)]
     pub btor2: String,
     /// The concurrent properties written in the RTL, then those given in
@@ -544,4 +798,12 @@ pub struct Lowered {
     /// period of the fastest one.
     #[serde(default)]
     pub half_cycle: bool,
+    /// Structured manifest of uninitialized states, X-constant inputs, and undriven inputs
+    /// emitted in [`Self::btor2`].
+    #[serde(default)]
+    pub x_sources: Btor2XSources,
+    /// Deterministic symbolic constant `state` nodes (`(* anyconst *)`, `next(s) == s`, no `init`)
+    /// emitted in [`Self::btor2`], kept separate from genuine uninitialized 4-state RTL flops/latches.
+    #[serde(default)]
+    pub anyconst_states: Vec<Btor2XSource>,
 }

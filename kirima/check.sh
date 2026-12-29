@@ -27,4 +27,6 @@ cargo test --locked --release -p "$replay_crate" --lib "$replay" -- --exact --fo
                 exit 1
             }
         }'
-cargo test --locked --release -p informal-fpv --test vacuity -- --test-threads=1
+# A staged liveness search can exhaust a four-slot runner before IC3 starts.
+# Launch the portfolio immediately for this suite only. Keep every assertion.
+INFORMAL_PORTFOLIO_STAGED=0 cargo test --locked --release -p informal-fpv --test vacuity -- --test-threads=1

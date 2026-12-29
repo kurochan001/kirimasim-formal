@@ -6,7 +6,7 @@
 
 ## ビルドと試験
 
-Linux x86-64 で Rust 1.100.0、C++ コンパイラー、make、Tcl 8.6 の開発ヘッダー、Python 3 を使います。下記はフォークのルートで実行します。上流の Cargo.lock で svlang 0.9.0 を固定し、単体の CaDiCaL を使います。Word-level エンジンを使用しない最小構成です。ローカルに別のエンジンがある場合はビルドログで依存関係を確認してください。
+Linux x86-64 で Rust 1.100.0、C++ コンパイラー、make、Tcl 8.6 の開発ヘッダー、Python 3 を使います。下記はフォークのルートで実行します。上流の [Cargo.lock](../Cargo.lock) で固定した svlang と単体の CaDiCaL を使います。Word-level エンジンを使用しない最小構成です。ローカルに別のエンジンがある場合はビルドログで依存関係を確認してください。
 
 ~~~bash
 git clone --depth 1 --branch rel-3.0.1 https://github.com/arminbiere/cadical.git ../cadical

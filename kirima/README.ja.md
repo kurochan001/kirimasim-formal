@@ -26,7 +26,8 @@ target/release/kirimasim-formal reg1 4 kirima/reg1.sv target/run-reg1
 kirimasim-formal TOP DEPTH SOURCE.sv NEW_DIR
 ~~~
 
-- 自己完結した1ファイル、単一トップ、立ち上がりクロック clk、トップ直下の明示ラベル付き assert / assume / cover を対象にします。ラベルは英字または下線に始まる英数字と下線で指定します。自動名と衝突する接頭辞 `_assert_`、`_assume_`、`_cover_` は予約します。
+- 自己完結した1ファイル、単一トップ、立ち上がりクロック clk、明示ラベル付き assert / assume / cover を対象にします。ラベルは英字または下線に始まる英数字と下線で指定します。自動名と衝突する接頭辞 `_assert_`、`_assume_`、`_cover_` は予約します。
+- `report.json` の ID と仮定の一覧には、トップ名を除いた階層を残します。例えば `dut.counts[2].cp` は `counts[2].cp` になります。各階層名には整数の添字を付けられます。VCD のファイル名では角括弧が下線に置き換わるので、読み込みには各項目の `vcd` を使ってください。異なる目標が同じ波形ファイルを参照した場合は終了値3で停止します。
 - 深さは2〜256サンプルです。最初のサンプルは0です。初期化条件は SV に明記し、シェルは `reset -none` で実行します。初期値を指定しない状態は任意です。
 - [#10](https://github.com/kurochan001/kirimasim-formal/issues/10) の誤判定を避けるため、`if`・`case`・`for` generate の条件式、ラベル式、ループ制御式に `inside`、`==?`、`!=?` が含まれる場合は終了値2で停止します。例として `N inside {2, 3}` は `N == 2 || N == 3` と書けます。マクロ展開後に構文を検査し、診断を `stderr.log` に残します。上流の `informal` を直接呼ぶと、この検査は行われません。
 - 出力先は新規ディレクトリに限定します。入力のコピー、実行 Tcl、標準出力と診断、上流の raw.json、共通形式の report.json、反例と到達例の VCD を格納します。設計情報を含むため公開範囲に注意してください。

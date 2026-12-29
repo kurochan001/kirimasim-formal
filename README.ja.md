@@ -73,7 +73,9 @@ cat "$out/run/report.json"
 
 [1 レジスタの例](kirima/reg1.sv) では、サンプル 0〜3 を検査します。`ap_capture` と `ap_clear` は `BOUNDED_SAFE`、`cp_one` は `COVERED`、終了値は 0 です。
 
-引数は `TOP DEPTH SOURCE.sv NEW_DIR` の順です。深さは 2〜256 サンプルです。信頼できる自己完結した SV ファイルを使い、単一トップ、`posedge clk`、トップ直下の明示ラベル付きプロパティを指定します。初期条件は設計に記述します。出力先は新規ディレクトリに限ります。`informal` と `kirimasim-formal` は同じディレクトリに置きます。
+引数は `TOP DEPTH SOURCE.sv NEW_DIR` の順です。深さは 2〜256 サンプルです。信頼できる自己完結した SV ファイルを使い、単一トップ、`posedge clk`、明示ラベル付きプロパティを指定します。初期条件は設計に記述します。出力先は新規ディレクトリに限ります。`informal` と `kirimasim-formal` は同じディレクトリに置きます。
+
+結果には `counts[2].cp` のようにトップ名を除いた階層を残します。[誤判定](https://github.com/kurochan001/kirimasim-formal/issues/10)を避けるため、generate の制御式に `inside`、`==?`、`!=?` がある場合は入力エラーで停止します。
 
 ## 結果の見方
 

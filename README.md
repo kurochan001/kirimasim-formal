@@ -76,7 +76,9 @@ cargo build --locked --release -p informal-cli
 ```
 
 Keep `informal` and `kirimasim-formal` in the same directory.
-Use a trusted, self-contained SV file with one top, `posedge clk` and explicitly labeled top-level properties.
+Use a trusted, self-contained SV file with one top, `posedge clk` and explicitly labeled properties.
+The report preserves paths under the top, including generated IDs such as `counts[2].cp`.
+The adapter rejects `inside`, `==?` and `!=?` in generate control expressions to prevent [incorrect safe results](https://github.com/kurochan001/kirimasim-formal/issues/10).
 The argument order is `TOP DEPTH SOURCE.sv NEW_DIR`. The output directory must be new.
 
 ```bash

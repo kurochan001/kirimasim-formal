@@ -14,6 +14,27 @@ fn identifier(s: &str) -> bool {
         && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
+/// Only allow identifier scopes, optional integer indices and an explicit
+/// label. Retain the complete path under the top even for repeated labels.
+fn property_id(id: &str) -> bool {
+    let mut parts = id.rsplit('.');
+    let label = parts.next().unwrap_or_default();
+    identifier(label)
+        && !["_assert_", "_assume_", "_cover_"]
+            .iter()
+            .any(|prefix| label.starts_with(prefix))
+        && parts.all(|scope| {
+            let mut fields = scope.split('[');
+            identifier(fields.next().unwrap_or_default())
+                && fields.all(|field| {
+                    field.strip_suffix(']').is_some_and(|index| {
+                        let digits = index.strip_prefix('-').unwrap_or(index);
+                        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                    })
+                })
+        })
+}
+
 /// The pinned svlang can silently omit an entire generate branch when
 /// constant evaluation encounters these operators (#10). Inspect expanded
 /// syntax so comments, ordinary expressions and macro calls are distinguished.
@@ -60,6 +81,16 @@ fn tagged<'a>(log: &'a str, tag: &str) -> Result<&'a str> {
     Ok(val.trim())
 }
 
+/// Tcl braces list elements containing brackets. No spaces or escapes
+/// are valid in the property ID grammar, so never evaluate a Tcl string.
+fn inventory<'a>(log: &'a str, tag: &str) -> Result<impl Iterator<Item = &'a str>> {
+    Ok(tagged(log, tag)?.split_whitespace().map(|word| {
+        word.strip_prefix('{')
+            .and_then(|s| s.strip_suffix('}'))
+            .unwrap_or(word)
+    }))
+}
+
 fn classify(dir: &Path, top: &str, depth: u32, log: &str, raw: &Value) -> Result<(Value, u8)> {
     ensure!(
         raw["schema"] == "informal.shell/1" && raw["top"] == top,
@@ -79,14 +110,11 @@ fn classify(dir: &Path, top: &str, depth: u32, log: &str, raw: &Value) -> Result
         ("KF_ASSUME ", "assume"),
         ("KF_COVER ", "cover"),
     ] {
-        for name in tagged(log, tag)?.split_whitespace() {
+        for name in inventory(log, tag)? {
             let id = name.strip_prefix(&prefix).context("unexpected hierarchy")?;
             ensure!(
-                identifier(id)
-                    && !id.starts_with("_assert_")
-                    && !id.starts_with("_assume_")
-                    && !id.starts_with("_cover_"),
-                "expected simple explicit label: {name}"
+                property_id(id),
+                "invalid property path or implicit label: {name}"
             );
             ensure!(ids.insert(name, kind).is_none(), "duplicate label {name}");
             if kind == "assume" {
@@ -94,7 +122,7 @@ fn classify(dir: &Path, top: &str, depth: u32, log: &str, raw: &Value) -> Result
             }
         }
     }
-    let all: Vec<_> = tagged(log, "KF_ALL ")?.split_whitespace().collect();
+    let all: Vec<_> = inventory(log, "KF_ALL ")?.collect();
     ensure!(
         all.len() == ids.len()
             && all.iter().copied().collect::<BTreeSet<_>>() == ids.keys().copied().collect(),
@@ -106,6 +134,7 @@ fn classify(dir: &Path, top: &str, depth: u32, log: &str, raw: &Value) -> Result
         "empty or inconsistent report"
     );
     let mut properties = Vec::new();
+    let mut witnesses = BTreeSet::new();
     let mut failed = false;
     let mut pending = false;
     let mut any_assert = false;
@@ -141,8 +170,22 @@ fn classify(dir: &Path, top: &str, depth: u32, log: &str, raw: &Value) -> Result
                 sample < u64::from(depth),
                 "witness outside requested horizon"
             );
-            let vcd = format!("work/{name}.vcd");
-            ensure!(fs::metadata(dir.join(&vcd))?.len() > 0, "empty VCD");
+            let vcd = format!("work/{}", informal_fpv::trace::file_name(name));
+            let meta = fs::metadata(dir.join(&vcd))?;
+            ensure!(meta.is_file() && meta.len() > 0, "missing or empty VCD");
+            // The shell maps brackets to underscores. Distinct names may
+            // therefore refer to the same file, also on case-folding volumes.
+            #[cfg(unix)]
+            let key = {
+                use std::os::unix::fs::MetadataExt;
+                (meta.dev(), meta.ino())
+            };
+            #[cfg(not(unix))]
+            let key = vcd.to_ascii_lowercase();
+            ensure!(
+                witnesses.insert(key),
+                "shared VCD for distinct goals: {vcd}"
+            );
             normalized["sample"] = json!(sample);
             normalized["vcd"] = json!(vcd);
         }
@@ -318,6 +361,29 @@ mod tests {
         assert!(classify(Path::new("absent-directory"), "m", 3, LOG, &bad).is_err());
         bad["schema"] = json!("future/2");
         assert!(classify(Path::new("."), "m", 3, LOG, &bad).is_err());
+    }
+    #[test]
+    fn accept_only_indexed_scopes_and_explicit_labels() {
+        for valid in ["p", "a.b[2].c[-1].p", "items[1][2].cp"] {
+            assert!(property_id(valid), "{valid}");
+        }
+        for invalid in [
+            ".p",
+            "a..p",
+            "p[0]",
+            "a[].p",
+            "a[-].p",
+            "a[1]x.p",
+            "a[0]._assert_1",
+            "a._assume_3",
+            "a._cover_5",
+            "../a.p",
+            "a[expr 1].p",
+            "a;exit.p",
+            "{a}.p",
+        ] {
+            assert!(!property_id(invalid), "{invalid}");
+        }
     }
     #[test]
     fn never_interpolate_tcl_in_top() {

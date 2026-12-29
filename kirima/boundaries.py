@@ -127,6 +127,46 @@ endmodule
         report = self.check_run("dut", source, 1, "FAILED", 4, depth=5)
         self.assertEqual(report["properties"][0]["sample"], 1)
 
+    def test_generated_goals_keep_their_scopes_and_traces(self):
+        source = self.base / "dut.sv"
+        source.write_text("""module dut(input logic clk, x);
+  cp_one: cover property (@(posedge clk) x);
+  for (genvar k = 2; k < 4; k++) begin : counts
+    a: assume property (@(posedge clk) 1'b1);
+    ap: assert property (@(posedge clk) x == (k == 3));
+    cp: cover property (@(posedge clk) x == (k == 2));
+  end
+endmodule
+""")
+        report = self.check_run("dut", source, 1, "FAILED", 3)
+        self.assertCountEqual(report["assumptions"], ["counts[2].a", "counts[3].a"])
+        props = {p["id"]: p for p in report["properties"]}
+        self.assertEqual(len(props), 5)
+        self.assertEqual(props["cp_one"]["status"], "COVERED")
+        for index in [2, 3]:
+            for label, status in [("ap", "FAILED"), ("cp", "COVERED")]:
+                prop = props[f"counts[{index}].{label}"]
+                self.assertEqual(prop["status"], status)
+                self.assertEqual(prop["vcd"], f"work/dut.counts_{index}_.{label}.vcd")
+                self.assertGreater((self.run_dir / prop["vcd"]).stat().st_size, 0)
+
+    def test_colliding_witness_names_cannot_share_evidence(self):
+        source = self.base / "dut.sv"
+        source.write_text("""module dut(input logic clk, x);
+  for (genvar k = 2; k < 3; k++) begin : counts
+    cp: cover property (@(posedge clk) x);
+  end
+  if (1) begin : counts_2_
+    cp: cover property (@(posedge clk) !x);
+  end
+endmodule
+""")
+        result = subprocess.run([EXE, "dut", "4", source, self.run_dir],
+                                text=True, capture_output=True, timeout=45)
+        self.assertEqual(result.returncode, 3, result)
+        self.assertIn("VCD", result.stderr)
+        self.assertFalse((self.run_dir / "report.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

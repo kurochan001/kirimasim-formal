@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: "脆弱性の報告 / Security vulnerability"
+  - name: "Security vulnerability / 脆弱性の報告"
     url: https://github.com/kurochan001/kirimasim-formal/security/policy
-    about: "公開 Issue に書かず、セキュリティ方針に沿って非公開で報告してください。 / Follow the security policy to report privately."
+    about: "Follow the security policy to report privately. / 公開 Issue に書かず、セキュリティ方針に沿って非公開で報告してください。"

@@ -2,7 +2,9 @@
 
 We use AI to assist work on this fork. People decide specifications and acceptance. [AI policy](AI_POLICY.md)
 
-**Kirima fork** · Do not run, compare, reverse engineer or inspect commercial simulators or other commercial programs for comparison or verification, or ask others to do so. Do not use or post their output or diagnostics, including third-party results, anonymized summaries, attachments or links.
+**Kirima fork** · Do not run or compare commercial simulators or other commercial programs used to investigate behavior, compare results or verify a design or implementation. Do not reverse engineer these products, inspect their internals or ask others to perform any of these activities.
+
+Do not use or post their output or diagnostics, including third-party results, anonymized excerpts and summaries. Do not share this material through attachments or external links. This policy helps us avoid license violations, keep development independent and make verification reproducible.
 
 [![Fork regression](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml?query=branch%3Amain)
 [![Weekly upstream check](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml?query=branch%3Amain)

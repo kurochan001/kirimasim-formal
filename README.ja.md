@@ -82,7 +82,7 @@ kirimasim-formal は、同期 RTL に対して SystemVerilog のアサーショ�
 
 ## ビルドと実行
 
-Linux x86-64 で [Rust 1.100.0](rust-toolchain.toml)、C++17 コンパイラー、Make、Tcl 8.6 の開発ファイル、Python 3 を使います。
+Linux x86-64 で [Rust 1.100.0](rust-toolchain.toml)、C++17 コンパイラー、Make、Tcl 8.6 の開発ファイル、Python 3.12 以上 を使います。
 [ビルド手順](kirima/README.ja.md) に従って CaDiCaL と CLI をビルドした後、リポジトリ直下で次のコマンドを実行します。
 
 ```bash

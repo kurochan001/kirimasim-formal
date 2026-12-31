@@ -83,7 +83,7 @@ Both can currently give `assumption_depth_raw = 0`. See the [handoff (日本語)
 
 ## Build and run
 
-On Linux x86-64, install [Rust 1.100.0](rust-toolchain.toml), a C++17 compiler, Make, Tcl 8.6 development files and Python 3.
+On Linux x86-64, install [Rust 1.100.0](rust-toolchain.toml), a C++17 compiler, Make, Tcl 8.6 development files and Python 3.12 or later.
 Run these commands from the repository root with a fresh sibling directory for CaDiCaL.
 
 ```bash

@@ -19,6 +19,8 @@ ui/
 
 ## Run & Build
 
+Use npm and Node.js 22.24.0+ (22.x), 24.24.0+ (24.x), or 26.15.0+. The default for development is the latest patched Node.js 24.x.
+
 ```sh
 cd ui
 npm ci

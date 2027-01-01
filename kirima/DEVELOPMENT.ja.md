@@ -1,5 +1,7 @@
 # kirimasim-formal の開発と上流の取り込み
 
+[オープンソースツールと認められた用途](../docs/OPEN_SOURCE_TOOLS.ja.md)
+
 このリポジトリの `main` は kirimasim シリーズ向けの安定版です。上流は [mayurkubavat/informal](https://github.com/mayurkubavat/informal)、フォークは [kurochan001/kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) です。初回の分岐点は `8517a5b` です。取り込み済みの上流コミットは次の手順で確認できます。
 
 ```bash

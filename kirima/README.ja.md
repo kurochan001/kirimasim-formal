@@ -2,6 +2,8 @@
 
 [InFormal](https://github.com/mayurkubavat/informal) をベースに、同期 RTL の有界モデル検査（BMC）をバッチ実行するための CLI を追加したフォークです。上流の `informal` コマンド、証明エンジン、ライセンス、NOTICE は維持しています。
 
+[オープンソースツールと認められた用途](../docs/OPEN_SOURCE_TOOLS.ja.md)
+
 [開発・上流同期の手順](DEVELOPMENT.ja.md) ・ [開発引き継ぎ](../HANDOFF.md)
 
 ## ビルドと試験

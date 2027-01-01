@@ -1,6 +1,7 @@
 name: "Bug report / 不具合の報告"
 description: "Report unexpected behavior in kirimasim-formal. / kirimasim-formal の動作が期待と異なる場合"
 title: "[Bug] "
+labels: ["bug"]
 body:
   - type: markdown
     attributes:

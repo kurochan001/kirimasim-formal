@@ -2,6 +2,17 @@
 
 このフォーク独自の変更に AI を利用しています。人が仕様と変更の採否を判断します。[AI 開発方針](AI_POLICY.ja.md)
 
+**[English](README.md)**
+
+[シリーズの全体構成](#シリーズの全体構成) · [開発計画と進捗](#開発計画と進捗) · [ビルドと実行](#ビルドと実行) · [結果の見方](#結果の見方) · [開発ガイド](kirima/DEVELOPMENT.ja.md)
+
+[![Fork regression](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml?query=branch%3Amain)
+[![Weekly upstream check](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml?query=branch%3Amain)
+[![P1 complete](https://img.shields.io/badge/P1-complete-40556B)](#開発計画と進捗)
+[![Rust 1.100.0](https://img.shields.io/badge/Rust-1.100.0-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
+[![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)](#ビルドと実行)
+[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 **このフォークでの方針**
 
 ### 商用シミュレータおよびその他の商用EDAツールの取り扱い
@@ -20,14 +31,7 @@
 
 実装や検証の根拠には、公開された規格・仕様、自作の最小再現例、解析解、独立した参照モデル、プロジェクトが認めたオープンソースツールを使用してください。
 
-[![Fork regression](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml?query=branch%3Amain)
-[![Weekly upstream check](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml?query=branch%3Amain)
-[![P1 complete](https://img.shields.io/badge/P1-complete-40556B)](#開発計画と進捗)
-[![Rust 1.100.0](https://img.shields.io/badge/Rust-1.100.0-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
-[![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)](#ビルドと実行)
-[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-
-**[English](README.md)** · [シリーズの全体構成](#シリーズの全体構成) · [開発計画と進捗](#開発計画と進捗) · [ビルドと実行](#ビルドと実行) · [結果の見方](#結果の見方) · [開発ガイド](kirima/DEVELOPMENT.ja.md)
+## プロジェクトの概要
 
 kirimasim-formal は、同期 RTL に対して SystemVerilog のアサーションを有界モデル検査（BMC）で検証するツールです。
 [InFormal](https://github.com/mayurkubavat/informal) をフォークし、バッチ実行用のコマンドを追加しました。

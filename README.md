@@ -2,6 +2,17 @@
 
 We use AI to assist work on this fork. People decide specifications and acceptance. [AI policy](AI_POLICY.md)
 
+**[日本語](README.ja.md)**
+
+[The kirimasim series](#the-kirimasim-series) · [Development plan](#development-plan) · [Build and run](#build-and-run) · [Results](#reading-the-results) · [Fork guide (日本語)](kirima/DEVELOPMENT.ja.md)
+
+[![Fork regression](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml?query=branch%3Amain)
+[![Weekly upstream check](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml?query=branch%3Amain)
+[![P1 complete](https://img.shields.io/badge/P1-complete-40556B)](#development-plan)
+[![Rust 1.100.0](https://img.shields.io/badge/Rust-1.100.0-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
+[![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)](#build-and-run)
+[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 **Kirima fork**
 
 ### Use of commercial simulators and other commercial EDA tools
@@ -20,14 +31,7 @@ This prohibition also covers third-party results, anonymized excerpts and summar
 
 Base implementation and verification on published standards and specifications, minimal examples you create to reproduce the behavior, analytical solutions, independent reference models and open-source tools approved by the project.
 
-[![Fork regression](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/fork-ci.yml?query=branch%3Amain)
-[![Weekly upstream check](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml/badge.svg?branch=main)](https://github.com/kurochan001/kirimasim-formal/actions/workflows/upstream.yml?query=branch%3Amain)
-[![P1 complete](https://img.shields.io/badge/P1-complete-40556B)](#development-plan)
-[![Rust 1.100.0](https://img.shields.io/badge/Rust-1.100.0-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
-[![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)](#build-and-run)
-[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-
-**[日本語](README.ja.md)** · [The kirimasim series](#the-kirimasim-series) · [Development plan](#development-plan) · [Build and run](#build-and-run) · [Results](#reading-the-results) · [Fork guide (日本語)](kirima/DEVELOPMENT.ja.md)
+## Project overview
 
 kirimasim-formal checks synchronous SystemVerilog RTL and assertions by bounded model checking (BMC).
 This fork adds a batch command to [InFormal](https://github.com/mayurkubavat/informal).
